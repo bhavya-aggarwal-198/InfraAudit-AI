@@ -3,7 +3,7 @@
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -362,8 +362,34 @@ def run_project_audit(
             deduped_findings.append(f)
 
         for f in deduped_findings:
+            # Task 4: Severity gate — Critical/Major allowed only when source tables passed Trust Gate
+            # and a deterministic proof object (passing verification_checks) is attached.
+            ref_doc_ids = {r.document_id for r in f.supporting_references}
+            sources_trusted = not bool(ref_doc_ids & trust_report.suspect_document_ids)
+            has_proof = bool(f.verification_checks) and any(c.passed for c in f.verification_checks)
+            if f.severity in {Severity.CRITICAL.value, Severity.MAJOR.value} and not (
+                sources_trusted and has_proof
+            ):
+                f.severity = Severity.ADVISORY.value
+                f.machine_status = MachineStatus.NEEDS_REVIEW.value
+
+            # Task 3: Deterministic finding ID from (project, doc hashes, pages, scope, rule, values)
+            doc_hashes = ",".join(
+                sorted(
+                    doc_map[r.document_id].sha256_hash
+                    for r in f.supporting_references
+                    if r.document_id in doc_map
+                )
+            )
+            page_nums = ",".join(str(r.page_number) for r in f.supporting_references)
+            stable_key = (
+                f"{project_id}|{doc_hashes}|{page_nums}|{f.engineering_entity_id}|"
+                f"{f.rule_id}|{f.observed_value}|{f.comparison_value}"
+            )
+            stable_id = str(uuid5(NAMESPACE_URL, stable_key))
+
             finding_orm = FindingORM(
-                id=str(uuid4()),
+                id=stable_id,
                 project_id=f.project_id,
                 audit_id=f.audit_id,
                 pipeline_name=f.pipeline_name,
@@ -389,7 +415,7 @@ def run_project_audit(
                 reflection_outcome=f.reflection_outcome,
                 machine_status=f.machine_status,
             )
-            session.add(finding_orm)
+            session.merge(finding_orm)
 
         audit.pipelines_executed = json.dumps(executed)
         audit.pipelines_skipped = json.dumps(skipped)

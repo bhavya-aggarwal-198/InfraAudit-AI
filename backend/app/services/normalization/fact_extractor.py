@@ -11,7 +11,11 @@ from app.services.normalization.chainage import parse_chainage
 from app.services.normalization.units import normalise_quantity
 
 _STRUCTURE_CODE_RE = re.compile(r"\b([A-Z]{2,5}[-_/]?\d{1,4})\b")
-_TCS_CODE_RE = re.compile(r"\b(TCS-\d+[A-Z]?)\b", re.IGNORECASE)
+_TCS_CODE_RE = re.compile(r"\b(TCS-\d+(?:\([A-Z]\)|[A-Z])?)\b", re.IGNORECASE)
+
+
+def _norm_tcs_code(raw: str) -> str:
+    return re.sub(r"[()]", "", raw).upper()
 _CHAINAGE_TOKEN_RE = re.compile(r"^\d{1,4}\+\d{3}(?:\.\d+)?$")
 _NUMBER_TOKEN_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
@@ -207,7 +211,7 @@ def _extract_schedule_segments(
                 tcs_code: str | None = None
                 desc: str | None = None
                 if i + 3 < n and _TCS_CODE_RE.search(blocks[i + 3].text):
-                    tcs_code = _TCS_CODE_RE.search(blocks[i + 3].text).group(1).upper()  # type: ignore[union-attr]
+                    tcs_code = _norm_tcs_code(_TCS_CODE_RE.search(blocks[i + 3].text).group(1))  # type: ignore[union-attr]
                 if i + 4 < n and not _NUMBER_TOKEN_RE.match(blocks[i + 4].text.strip()):
                     desc = blocks[i + 4].text.strip()
 
@@ -355,7 +359,8 @@ def _infer_component_scope(block: ExtractedBlock, pblocks: list[ExtractedBlock])
     if block.bounding_box is None:
         return "main_carriageway"
 
-    bx, by = block.bounding_box.x0, block.bounding_box.y0
+    bx = (block.bounding_box.x0 + block.bounding_box.x1) / 2.0
+    by = (block.bounding_box.y0 + block.bounding_box.y1) / 2.0
     best_dist = 1e9
     best_comp = "main_carriageway"
 
@@ -363,6 +368,9 @@ def _infer_component_scope(block: ExtractedBlock, pblocks: list[ExtractedBlock])
         if ob is block or ob.bounding_box is None:
             continue
         up = ob.text.upper()
+        # Ignore drawing title/description lines when determining local cross-section component
+        if any(tw in up for tw in ("WITH ", "ON ONE", "ON BOTH", "EMBANKMENT", "4-LANE", "2-LANE")):
+            continue
         comp: str | None = None
         if "SERVICE ROAD" in up:
             comp = "service_road"
@@ -374,7 +382,9 @@ def _infer_component_scope(block: ExtractedBlock, pblocks: list[ExtractedBlock])
             comp = "main_carriageway"
         if comp is None:
             continue
-        dist = abs(ob.bounding_box.x0 - bx) + abs(ob.bounding_box.y0 - by)
+        ox = (ob.bounding_box.x0 + ob.bounding_box.x1) / 2.0
+        oy = (ob.bounding_box.y0 + ob.bounding_box.y1) / 2.0
+        dist = abs(ox - bx) + abs(oy - by)
         if dist <= 500 and dist < best_dist:
             best_dist = dist
             best_comp = comp
@@ -397,12 +407,15 @@ def _extract_tcs_drawing_facts(
     for pblocks in by_page.values():
         page_text = "\n".join(b.text for b in pblocks)
         # Skip tabular alignment schedules (which list multiple TCS codes per page, not CAD cross-sections)
-        if "FROM" in page_text.upper() and "TO" in page_text.upper() and "TYPICAL CROSS SECTION" not in page_text.upper():
+        if (
+            ("FROM" in page_text.upper() and "TO" in page_text.upper())
+            or re.search(r"^\d+\s*\n\d{2,4}\+\d{3}", page_text, re.MULTILINE)
+        ) and "TYPICAL CROSS SECTION" not in page_text.upper():
             continue
         tcs_match = _TCS_CODE_RE.search(page_text)
         if not tcs_match:
             continue
-        tcs_code = tcs_match.group(1).upper()
+        tcs_code = _norm_tcs_code(tcs_match.group(1))
         # Distinguish multiple cross-sections on same page (left half vs right half) when bbox exists
         for idx, block in enumerate(pblocks):
             txt = block.text.strip()
