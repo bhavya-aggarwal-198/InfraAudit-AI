@@ -342,3 +342,38 @@ def test_split_table_union_corrupted_row_marks_all_tables_suspect() -> None:
     findings, _ = run_consistency_pipeline("p1", "a1", facts, suspect_document_ids=trust.suspect_document_ids)
     assert findings == []
 
+
+def test_tcs_component_scope_uses_source_section_not_generic_side_name() -> None:
+    def fact_with_scope(eid: str, val: str, section: str) -> EngineeringFactRead:
+        ref = SourceReference(
+            document_id="d_tcs_scope",
+            original_filename="synthetic_drawing.pdf",
+            page_number=16,
+            section=section,
+            source_text=f"{val} mm BC",
+            extraction_method="synthetic_drawing",
+            table_or_drawing_id="SYN-TCS",
+        )
+        return EngineeringFactRead(
+            id=f"f_{eid}",
+            project_id="p1",
+            document_id="d_tcs_scope",
+            entity_id=eid,
+            entity_type=EntityType.TCS,
+            entity_name="TCS-11 (LEFT)",
+            structure_code="TCS-11",
+            quantity_type=QuantityType.BC_THICKNESS,
+            original_value=val,
+            original_unit="mm",
+            normalised_value=Decimal(val),
+            normalised_unit="mm",
+            source_reference=ref,
+        )
+
+    facts = [
+        fact_with_scope("main", "40", "TCS-11 (main_carriageway / LEFT)"),
+        fact_with_scope("service", "30", "TCS-11 (service_road / LEFT)"),
+    ]
+    findings, _ = run_consistency_pipeline("p1", "a1", facts)
+    assert findings == []
+

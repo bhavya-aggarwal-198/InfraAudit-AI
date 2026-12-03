@@ -63,10 +63,25 @@ def _fmt_dec(d: Decimal) -> str:
 
 
 def _component_from_fact(f: EngineeringFactRead) -> str:
-    name = f.entity_name.lower()
+    text = " ".join(
+        part.lower()
+        for part in (
+            f.entity_name,
+            f.source_reference.section or "",
+            f.source_reference.source_text,
+        )
+    )
     for comp in ("service_road", "slip_road", "connecting_road", "main_carriageway"):
-        if comp in name:
+        if comp in text:
             return comp
+    if "service road" in text:
+        return "service_road"
+    if "slip road" in text:
+        return "slip_road"
+    if "connecting road" in text:
+        return "connecting_road"
+    if "carriageway" in text:
+        return "main_carriageway"
     return "general"
 
 

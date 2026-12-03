@@ -13,3 +13,5 @@
 | 2026-12-03 11:20 | Added split-TCS union Trust Gate test and fixed union-row accounting | `pytest -q tests/unit/test_proof_carrying_gates.py` | 7/7 passed; split-table union printed totals pass, corrupted union rows mark every member table suspect and suppress findings. | Continue T2-T10 with synthetic evidence and consolidated proof. |
 
 | 2026-12-03 11:28 | Improved completeness provenance and MAD outlier method detail (T5/T9) | `pytest -q tests/unit/test_pipelines_and_graph.py tests/unit/test_no_overfitting.py` | 10/10 passed; synthetic full entity names retain source section and MAD checks print method, median, MAD, modified Z, threshold. | Continue T2/T3/T4 extraction and scope gates. |
+
+| 2026-12-03 11:36 | Fixed TCS component scope to inspect source section/text before generic side name (T4) | `pytest -q tests/unit/test_proof_carrying_gates.py` | 8/8 passed; synthetic main-carriageway and service-road BC values no longer compare internally. | Rerun original project and collect final gate evidence. |
