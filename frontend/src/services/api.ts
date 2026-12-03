@@ -1,0 +1,93 @@
+import type {
+  AuditRun,
+  DocumentItem,
+  EvidenceGraphData,
+  Finding,
+  ModelHealth,
+  Project,
+} from "../types/api";
+
+const API_BASE = "/api/v1";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, init);
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const err = await res.json();
+      msg = err.message || err.detail || msg;
+    } catch {
+      // ignore parse failure
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => request<{ status: string; app_name: string; version: string; database_ok: boolean }>("/health"),
+  modelsHealth: () => request<ModelHealth>("/models/health"),
+  listProjects: () => request<Project[]>("/projects"),
+  createProject: (body: { name: string; highway_code?: string; state_region?: string }) =>
+    request<Project>("/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  loadDemoProject: () =>
+    request<Project>("/projects/demo", {
+      method: "POST",
+    }),
+  pageImageUrl: (docId: string, page: number) =>
+    `${API_BASE}/documents/${docId}/pages/${page}/image`,
+  listDocuments: (projectId: string) => request<DocumentItem[]>(`/projects/${projectId}/documents`),
+  uploadDocument: (projectId: string, file: File, category: string, revision: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("document_category", category);
+    form.append("revision", revision);
+    return request<DocumentItem>(`/projects/${projectId}/documents`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  getDocumentPage: (docId: string, page: number) =>
+    request<{ page_number: number; raw_text: string; page_type: string; extraction_method: string }>(
+      `/documents/${docId}/pages/${page}`
+    ),
+  runAudit: (projectId: string, pipelines: string[]) =>
+    request<AuditRun>(`/projects/${projectId}/audits`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pipelines, allow_concurrent: true }),
+    }),
+  listFindings: (auditId: string) => request<Finding[]>(`/audits/${auditId}/findings`),
+  reviewFinding: (
+    findingId: string,
+    payload: { human_review_status: string; human_review_notes?: string; reviewed_by: string }
+  ) =>
+    request<Finding>(`/findings/${findingId}/review`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  getEvidenceGraph: (projectId: string) =>
+    request<EvidenceGraphData>(`/projects/${projectId}/evidence-graph`),
+  listStandards: () =>
+    request<
+      Array<{
+        clause_id: string;
+        standard_code: string;
+        version: string;
+        title: string;
+        text: string;
+        applicability: string;
+      }>
+    >("/standards"),
+  searchStandards: (q: string) =>
+    request<{ status: string; reason?: string; results: Array<{ clause_id: string; standard_code: string; title: string; text: string; rrf_score: number }> }>(
+      `/standards/search?q=${encodeURIComponent(q)}`
+    ),
+  exportUrl: (auditId: string, fmt: "json" | "csv" | "pdf" | "xlsx") =>
+    `${API_BASE}/audits/${auditId}/export?format=${fmt}`,
+};

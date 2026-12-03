@@ -1,0 +1,30 @@
+{
+  "benchmark_comparison": [
+    {
+      "name": "Baseline A (Deterministic)",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "false_positives": 0
+    },
+    {
+      "name": "Baseline B (Naive Fuzzy)",
+      "precision": 0.2,
+      "recall": 1.0,
+      "f1_score": 0.3333,
+      "false_positives": 4
+    },
+    {
+      "name": "Advanced C (LangGraph Multi-Agent)",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "false_positives": 0
+    }
+  ],
+  "ollama_cpu_latency_seconds": [
+    { "model": "qwen2.5:3b", "latency_seconds": 8.051 },
+    { "model": "gemma3:4b", "latency_seconds": 12.638 },
+    { "model": "qwen2.5:7b", "latency_seconds": 17.582 }
+  ]
+}

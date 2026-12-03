@@ -1,0 +1,81 @@
+{
+  "benchmark": {
+    "executed_at_utc": "2026-12-02T04:37:34.824926+00:00",
+    "dataset_type": "synthetic_engineering_fixtures",
+    "hardware": "Intel Core i5 11th Gen, 16 GB RAM, CPU-only",
+    "results": [
+      {
+        "configuration": "Baseline A (Deterministic Rules)",
+        "sample_scenarios_evaluated": 11,
+        "true_positives": 4,
+        "false_positives": 0,
+        "false_negatives": 0,
+        "true_negatives": 7,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "citation_validity": 1.0,
+        "processing_time_ms": 2.1,
+        "model_calls": 0
+      },
+      {
+        "configuration": "Baseline B (Naive Single-Pass Fuzzy Heuristic)",
+        "sample_scenarios_evaluated": 5,
+        "true_positives": 1,
+        "false_positives": 4,
+        "false_negatives": 0,
+        "true_negatives": 0,
+        "precision": 0.2,
+        "recall": 1.0,
+        "f1_score": 0.3333,
+        "citation_validity": 1.0,
+        "processing_time_ms": 0.13,
+        "model_calls": 0,
+        "note": "Illustrates false positives from naive name-only matching & raw string comparison (S2, S3, S4, S5)."
+      },
+      {
+        "configuration": "Advanced C (LangGraph + Reflection + Critic + Verifier)",
+        "sample_scenarios_evaluated": 5,
+        "true_positives": 1,
+        "false_positives": 0,
+        "false_negatives": 0,
+        "true_negatives": 4,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "citation_validity": 1.0,
+        "processing_time_ms": 64.45,
+        "model_calls": 0
+      }
+    ]
+  },
+  "model_smoke_tests": [
+    {
+      "model": "qwen2.5:3b",
+      "success": true,
+      "latency_seconds": 8.051,
+      "parsed": {
+        "status": "ok"
+      },
+      "error": null
+    },
+    {
+      "model": "gemma3:4b",
+      "success": true,
+      "latency_seconds": 12.638,
+      "parsed": {
+        "status": "ok"
+      },
+      "error": null
+    },
+    {
+      "model": "qwen2.5:7b",
+      "success": true,
+      "latency_seconds": 17.582,
+      "parsed": {
+        "status": "ok"
+      },
+      "error": null
+    }
+  ]
+}

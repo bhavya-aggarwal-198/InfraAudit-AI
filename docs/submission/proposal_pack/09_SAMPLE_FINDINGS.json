@@ -1,0 +1,28 @@
+[
+  {
+    "title": "Overall Bridge Length discrepancy for Major Bridge MJB-01",
+    "severity": "Critical",
+    "pipeline_name": "consistency",
+    "rule_id": "CONS-OVERALL_BRIDGE_LENGTH-001",
+    "observed_value": "120 m",
+    "comparison_value": "145 m",
+    "numerical_difference": "25",
+    "units": "m",
+    "machine_status": "VERIFIED_CANDIDATE",
+    "human_review_status": "PENDING",
+    "supporting_references": [
+      {
+        "original_filename": "DPR_Chapter_3_Structures.pdf",
+        "page_number": 1,
+        "source_text": "Overall Bridge Length: 120.0 m",
+        "extraction_method": "pymupdf"
+      },
+      {
+        "original_filename": "Technical_Schedule_B.pdf",
+        "page_number": 1,
+        "source_text": "Overall Bridge Length: 145.0 m",
+        "extraction_method": "pymupdf"
+      }
+    ]
+  }
+]

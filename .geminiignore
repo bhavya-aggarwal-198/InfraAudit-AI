@@ -1,0 +1,16 @@
+# Do not scan large model weights, caches, or restricted hackathon documents
+models/
+cache/
+logs/
+outputs/
+data/dpr/
+data/schedules/
+data/drawings/
+data/standards/
+data/processed/
+data/uploads/
+data_private/
+docling-install.log
+*.db
+*.sqlite3
+frontend/node_modules/

@@ -1,0 +1,491 @@
+{
+  "disclaimer": "Machine-generated engineering review observations for NHAI appraisal support. InfraAudit AI is not an autonomous approval authority; human engineers retain final decision responsibility.",
+  "project": {
+    "id": "5ebb6298-838a-4139-b4a6-7476113704a8",
+    "name": "Synthetic Highway Audit Demo (4-Lane Package)",
+    "highway_code": "DEMO-NH-01",
+    "state_region": "Gujarat (Synthetic)",
+    "description": "Offline demonstration project with synthetic TCS Schedule and TCS Drawing.",
+    "created_at": "2026-12-02T17:26:33.204482",
+    "updated_at": "2026-12-02T17:26:33.204490"
+  },
+  "audit": {
+    "id": "6395d353-843f-4587-9f18-3558bdf4034c",
+    "project_id": "5ebb6298-838a-4139-b4a6-7476113704a8",
+    "status": "COMPLETED_WITH_FINDINGS",
+    "pipelines_requested": [
+      "consistency",
+      "geometry",
+      "completeness",
+      "vision",
+      "financial",
+      "anomaly"
+    ],
+    "pipelines_executed": [
+      "consistency",
+      "geometry",
+      "completeness",
+      "vision",
+      "anomaly",
+      "financial"
+    ],
+    "pipelines_skipped": [],
+    "documents_reviewed": 2,
+    "facts_compared": 6,
+    "findings_count": 5,
+    "error_message": null,
+    "started_at": "2026-12-02T17:26:33.492935",
+    "completed_at": "2026-12-02T17:26:33.527912",
+    "created_at": "2026-12-02T17:26:33.494285"
+  },
+  "documents_reviewed": [
+    {
+      "id": "80818498-106d-4aad-8c84-e8b65cfcab8c",
+      "project_id": "5ebb6298-838a-4139-b4a6-7476113704a8",
+      "original_filename": "Demo_TCS_Drawing.pdf",
+      "file_extension": ".pdf",
+      "file_size_bytes": 2604,
+      "sha256_hash": "434f3127602d73819cd18b25e63b69ccf63e1072843e535c2e39b25f498130a5",
+      "document_category": "DRAWING",
+      "revision": "R1",
+      "page_count": 1,
+      "processing_status": "PROCESSED",
+      "error_message": null,
+      "created_at": "2026-12-02T17:26:33.328936"
+    },
+    {
+      "id": "6cd7a82a-6f75-4829-853a-2a913001fa0d",
+      "project_id": "5ebb6298-838a-4139-b4a6-7476113704a8",
+      "original_filename": "Demo_TCS_Schedule.pdf",
+      "file_extension": ".pdf",
+      "file_size_bytes": 1762,
+      "sha256_hash": "bf591d29bd85bd2ff01d4776224c66538e283b8e9f6d2f724bbc4c55c0a2f696",
+      "document_category": "TECHNICAL_SCHEDULE",
+      "revision": "R0",
+      "page_count": 1,
+      "processing_status": "PROCESSED",
+      "error_message": null,
+      "created_at": "2026-12-02T17:26:33.239133"
+    }
+  ],
+  "summary": {
+    "documents_count": 2,
+    "facts_compared": 6,
+    "findings_count": 5,
+    "findings_by_severity": {
+      "Critical": 5
+    },
+    "checks_performed": [
+      "consistency",
+      "geometry",
+      "completeness",
+      "vision",
+      "anomaly",
+      "financial"
+    ],
+    "checks_skipped": []
+  },
+  "findings": [
+    {
+      "id": "af12b54c-85ec-473f-ad18-aad26db8f51f",
+      "project_id": "5ebb6298-838a-4139-b4a6-7476113704a8",
+      "audit_id": "6395d353-843f-4587-9f18-3558bdf4034c",
+      "pipeline_name": "consistency",
+      "engineering_entity_id": "TCS:TCS-1",
+      "title": "Internal Bc Thickness conflict in TCS-1 (Demo_TCS_Drawing.pdf)",
+      "description": "Within Demo_TCS_Drawing.pdf (p.1), TCS-1 contains conflicting bc thickness values: 40 mm (TCS-1 (LEFT)) vs 10 mm (TCS-1 (LEFT)). Difference: 30 mm.",
+      "severity": "Critical",
+      "rule_id": "CONS-TCS-INTERNAL-BC_THICKNESS",
+      "observed_value": "10 mm",
+      "comparison_value": "40 mm",
+      "expected_value": null,
+      "units": "mm",
+      "numerical_difference": "30",
+      "supporting_references": [
+        {
+          "document_id": "80818498-106d-4aad-8c84-e8b65cfcab8c",
+          "original_filename": "Demo_TCS_Drawing.pdf",
+          "page_number": 1,
+          "printed_page_label": null,
+          "section": "TCS-1 (LEFT)",
+          "table_or_drawing_id": "TCS-1",
+          "bounding_box": {
+            "x0": 50.0,
+            "y0": 114.18,
+            "x1": 577.3,
+            "y1": 129.29,
+            "page_width": 1191.0,
+            "page_height": 842.0,
+            "rotation": 0,
+            "coordinate_system": "pdf_points_top_left"
+          },
+          "source_text": "CARRIAGEWAY 7000 mm (RHS) | 40 mm BC | 50 mm DBM | 250 mm REINFORCED WMM | 200 mm GSB",
+          "extraction_method": "pymupdf"
+        },
+        {
+          "document_id": "80818498-106d-4aad-8c84-e8b65cfcab8c",
+          "original_filename": "Demo_TCS_Drawing.pdf",
+          "page_number": 1,
+          "printed_page_label": null,
+          "section": "TCS-1 (LEFT)",
+          "table_or_drawing_id": "TCS-1",
+          "bounding_box": {
+            "x0": 50.0,
+            "y0": 136.18,
+            "x1": 369.3,
+            "y1": 151.29,
+            "page_width": 1191.0,
+            "page_height": 842.0,
+            "rotation": 0,
+            "coordinate_system": "pdf_points_top_left"
+          },
+          "source_text": "CARRIAGEWAY 5000 mm (LHS) | 10 mm BC | 2% effective CBR",
+          "extraction_method": "pymupdf"
+        }
+      ],
+      "applicable_standard": null,
+      "suggested_corrective_action": "Reconcile conflicting bc thickness annotations/notes on TCS-1 (p.1).",
+      "verification_checks": [
+        {
+          "check_name": "internal_tcs_consistency",
+          "passed": true,
+          "detail": "Detected conflicting values on same TCS TCS-1: 4E+1 vs 1E+1 mm."
+        },
+        {
+          "check_name": "independent_critic_deterministic",
+          "passed": true,
+          "detail": "Checked unit equivalence, semantic quantity identity, and citation presence."
+        }
+      ],
+      "extraction_uncertainty": "LOW",
+      "reflection_outcome": "Cycle 1: Deterministic reflection verified provenance & units.",
+      "machine_status": "VERIFIED_CANDIDATE",
+      "human_review_status": "PENDING",
+      "human_review_notes": null,
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "created_at": "2026-12-02T17:26:33.531388",
+      "updated_at": "2026-12-02T17:26:33.531392"
+    },
+    {
+      "id": "84e73b8c-71c3-4706-9df9-a647fcf9c674",
+      "project_id": "5ebb6298-838a-4139-b4a6-7476113704a8",
+      "audit_id": "6395d353-843f-4587-9f18-3558bdf4034c",
+      "pipeline_name": "consistency",
+      "engineering_entity_id": "TCS:TCS-1",
+      "title": "Internal Carriageway Width conflict in TCS-1 (Demo_TCS_Drawing.pdf)",
+      "description": "Within Demo_TCS_Drawing.pdf (p.1), TCS-1 contains conflicting carriageway width values: 7 m (TCS-1 (LEFT)) vs 5 m (TCS-1 (LEFT)). Difference: 2 m.",
+      "severity": "Critical",
+      "rule_id": "CONS-TCS-INTERNAL-CARRIAGEWAY_WIDTH",
+      "observed_value": "5 m",
+      "comparison_value": "7 m",
+      "expected_value": null,
+      "units": "m",
+      "numerical_difference": "2",
+      "supporting_references": [
+        {
+          "document_id": "80818498-106d-4aad-8c84-e8b65cfcab8c",
+          "original_filename": "Demo_TCS_Drawing.pdf",
+          "page_number": 1,
+          "printed_page_label": null,
+          "section": "TCS-1 (LEFT)",
+          "table_or_drawing_id": "TCS-1",
+          "bounding_box": {
+            "x0": 50.0,
+            "y0": 114.18,
+            "x1": 577.3,
+            "y1": 129.29,
+            "page_width": 1191.0,
+            "page_height": 842.0,
+            "rotation": 0,
+            "coordinate_system": "pdf_points_top_left"
+          },
+          "source_text": "CARRIAGEWAY 7000 mm (RHS) | 40 mm BC | 50 mm DBM | 250 mm REINFORCED WMM | 200 mm GSB",
+          "extraction_method": "pymupdf"
+        },
+        {
+          "document_id": "80818498-106d-4aad-8c84-e8b65cfcab8c",
+          "original_filename": "Demo_TCS_Drawing.pdf",
+          "page_number": 1,
+          "printed_page_label": null,
+          "section": "TCS-1 (LEFT)",
+          "table_or_drawing_id": "TCS-1",
+          "bounding_box": {
+            "x0": 50.0,
+            "y0": 136.18,
+            "x1": 369.3,
+            "y1": 151.29,
+            "page_width": 1191.0,
+            "page_height": 842.0,
+            "rotation": 0,
+            "coordinate_system": "pdf_points_top_left"
+          },
+          "source_text": "CARRIAGEWAY 5000 mm (LHS) | 10 mm BC | 2% effective CBR",
+          "extraction_method": "pymupdf"
+        }
+      ],
+      "applicable_standard": null,
+      "suggested_corrective_action": "Reconcile conflicting carriageway width annotations/notes on TCS-1 (p.1).",
+      "verification_checks": [
+        {
+          "check_name": "internal_tcs_consistency",
+          "passed": true,
+          "detail": "Detected conflicting values on same TCS TCS-1: 7 vs 5 m."
+        },
+        {
+          "check_name": "independent_critic_deterministic",
+          "passed": true,
+          "detail": "Checked unit equivalence, semantic quantity identity, and citation presence."
+        }
+      ],
+      "extraction_uncertainty": "LOW",
+      "reflection_outcome": "Cycle 1: Deterministic reflection verified provenance & units.",
+      "machine_status": "VERIFIED_CANDIDATE",
+      "human_review_status": "PENDING",
+      "human_review_notes": null,
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "created_at": "2026-12-02T17:26:33.531393",
+      "updated_at": "2026-12-02T17:26:33.531394"
+    },
+    {
+      "id": "499718c5-7d6a-47e8-9770-0d19dc13efd7",
+      "project_id": "5ebb6298-838a-4139-b4a6-7476113704a8",
+      "audit_id": "6395d353-843f-4587-9f18-3558bdf4034c",
+      "pipeline_name": "consistency",
+      "engineering_entity_id": "TCS:TCS-1",
+      "title": "Internal Effective Cbr Percent conflict in TCS-1 (Demo_TCS_Drawing.pdf)",
+      "description": "Within Demo_TCS_Drawing.pdf (p.1), TCS-1 contains conflicting effective cbr percent values: 2 % (TCS-1 (LEFT)) vs 10 % (TCS-1 (LEFT)). Difference: 8 %.",
+      "severity": "Critical",
+      "rule_id": "CONS-TCS-INTERNAL-EFFECTIVE_CBR_PERCENT",
+      "observed_value": "10 %",
+      "comparison_value": "2 %",
+      "expected_value": null,
+      "units": "%",
+      "numerical_difference": "8",
+      "supporting_references": [
+        {
+          "document_id": "80818498-106d-4aad-8c84-e8b65cfcab8c",
+          "original_filename": "Demo_TCS_Drawing.pdf",
+          "page_number": 1,
+          "printed_page_label": null,
+          "section": "TCS-1 (LEFT)",
+          "table_or_drawing_id": "TCS-1",
+          "bounding_box": {
+            "x0": 50.0,
+            "y0": 136.18,
+            "x1": 369.3,
+            "y1": 151.29,
+            "page_width": 1191.0,
+            "page_height": 842.0,
+            "rotation": 0,
+            "coordinate_system": "pdf_points_top_left"
+          },
+          "source_text": "CARRIAGEWAY 5000 mm (LHS) | 10 mm BC | 2% effective CBR",
+          "extraction_method": "pymupdf"
+        },
+        {
+          "document_id": "80818498-106d-4aad-8c84-e8b65cfcab8c",
+          "original_filename": "Demo_TCS_Drawing.pdf",
+          "page_number": 1,
+          "printed_page_label": null,
+          "section": "TCS-1 (LEFT)",
+          "table_or_drawing_id": "TCS-1",
+          "bounding_box": {
+            "x0": 50.0,
+            "y0": 158.18,
+            "x1": 377.03,
+            "y1": 173.29,
+            "page_width": 1191.0,
+            "page_height": 842.0,
+            "rotation": 0,
+            "coordinate_system": "pdf_points_top_left"
+          },
+          "source_text": "NOTES: 1) THE EFFECTIVE CBR OF 10% SHALL BE ADOPTED.",
+          "extraction_method": "pymupdf"
+        }
+      ],
+      "applicable_standard": null,
+      "suggested_corrective_action": "Reconcile conflicting effective cbr percent annotations/notes on TCS-1 (p.1).",
+      "verification_checks": [
+        {
+          "check_name": "internal_tcs_consistency",
+          "passed": true,
+          "detail": "Detected conflicting values on same TCS TCS-1: 2 vs 1E+1 %."
+        },
+        {
+          "check_name": "independent_critic_deterministic",
+          "passed": true,
+          "detail": "Checked unit equivalence, semantic quantity identity, and citation presence."
+        }
+      ],
+      "extraction_uncertainty": "LOW",
+      "reflection_outcome": "Cycle 1: Deterministic reflection verified provenance & units.",
+      "machine_status": "VERIFIED_CANDIDATE",
+      "human_review_status": "PENDING",
+      "human_review_notes": null,
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "created_at": "2026-12-02T17:26:33.531395",
+      "updated_at": "2026-12-02T17:26:33.531396"
+    },
+    {
+      "id": "08686f9f-0e51-443e-b602-57a02f1cb7cf",
+      "project_id": "5ebb6298-838a-4139-b4a6-7476113704a8",
+      "audit_id": "6395d353-843f-4587-9f18-3558bdf4034c",
+      "pipeline_name": "consistency",
+      "engineering_entity_id": "ROAD_SEGMENT:TCS-1:1",
+      "title": "Segment Length discrepancy for Segment 116+670 to 117+240 (TCS-1)",
+      "description": "Cross-document comparison for Segment 116+670 to 117+240 (TCS-1) detected conflicting segment length: Demo_TCS_Schedule.pdf (p.1) states 570 m (570 m), whereas Demo_TCS_Drawing.pdf (p.1) states 750 m (750 m). Difference: 180 m.",
+      "severity": "Critical",
+      "rule_id": "CONS-SEGMENT_LENGTH-001",
+      "observed_value": "750 m",
+      "comparison_value": "570 m",
+      "expected_value": "570 m",
+      "units": "m",
+      "numerical_difference": "180",
+      "supporting_references": [
+        {
+          "document_id": "6cd7a82a-6f75-4829-853a-2a913001fa0d",
+          "original_filename": "Demo_TCS_Schedule.pdf",
+          "page_number": 1,
+          "printed_page_label": null,
+          "section": "Four-Lane Carriageway with NJCB in Median and Embankment <= 3m",
+          "table_or_drawing_id": "TCS_SCHEDULE",
+          "bounding_box": {
+            "x0": 50.0,
+            "y0": 136.18,
+            "x1": 68.35,
+            "y1": 151.29,
+            "page_width": 842.0,
+            "page_height": 595.0,
+            "rotation": 0,
+            "coordinate_system": "pdf_points_top_left"
+          },
+          "source_text": "From 116+670 | To 117+240 | Length 570 m | TCS-1 | Four-Lane Carriageway with NJCB in Median and Embankment <= 3m",
+          "extraction_method": "pymupdf"
+        },
+        {
+          "document_id": "80818498-106d-4aad-8c84-e8b65cfcab8c",
+          "original_filename": "Demo_TCS_Drawing.pdf",
+          "page_number": 1,
+          "printed_page_label": null,
+          "section": "TCS LOCATION: Sr. No. 1 Chainage 116+670 to 117+240 Length 750 m",
+          "table_or_drawing_id": "TCS_SCHEDULE",
+          "bounding_box": {
+            "x0": 50.0,
+            "y0": 224.18,
+            "x1": 68.35,
+            "y1": 239.29,
+            "page_width": 1191.0,
+            "page_height": 842.0,
+            "rotation": 0,
+            "coordinate_system": "pdf_points_top_left"
+          },
+          "source_text": "From 116+670 | To 117+240 | Length 750 m | TCS-1 | TCS LOCATION: Sr. No. 1 Chainage 116+670 to 117+240 Length 750 m",
+          "extraction_method": "pymupdf"
+        }
+      ],
+      "applicable_standard": null,
+      "suggested_corrective_action": "Verify the authoritative design drawing/schedule for Segment 116+670 to 117+240 (TCS-1) and reconcile segment length across Demo_TCS_Schedule.pdf and Demo_TCS_Drawing.pdf.",
+      "verification_checks": [
+        {
+          "check_name": "entity_identity_check",
+          "passed": true,
+          "detail": "Matched entity 'Segment 116+670 to 117+240 (TCS-1)' (ROAD_SEGMENT:TCS-1:1) across documents."
+        },
+        {
+          "check_name": "semantic_quantity_check",
+          "passed": true,
+          "detail": "Both facts represent 'segment_length'."
+        },
+        {
+          "check_name": "unit_equivalence_check",
+          "passed": true,
+          "detail": "Normalised '570 m' -> 570 m and '750 m' -> 750 m."
+        },
+        {
+          "check_name": "citation_validity_check",
+          "passed": true,
+          "detail": "Citations verified: Demo_TCS_Schedule.pdf p.1 and Demo_TCS_Drawing.pdf p.1."
+        },
+        {
+          "check_name": "independent_critic_deterministic",
+          "passed": true,
+          "detail": "Checked unit equivalence, semantic quantity identity, and citation presence."
+        }
+      ],
+      "extraction_uncertainty": "LOW",
+      "reflection_outcome": "Cycle 1: Deterministic reflection verified provenance & units.",
+      "machine_status": "VERIFIED_CANDIDATE",
+      "human_review_status": "PENDING",
+      "human_review_notes": null,
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "created_at": "2026-12-02T17:26:33.531397",
+      "updated_at": "2026-12-02T17:26:33.531398"
+    },
+    {
+      "id": "8e8f2a1e-3fcb-4471-8399-316cc119e58e",
+      "project_id": "5ebb6298-838a-4139-b4a6-7476113704a8",
+      "audit_id": "6395d353-843f-4587-9f18-3558bdf4034c",
+      "pipeline_name": "geometry",
+      "engineering_entity_id": "seg_TCS-1_116+670_117+240",
+      "title": "Chainage arithmetic mismatch for Segment 116+670 to 117+240 (TCS-1)",
+      "description": "In Demo_TCS_Drawing.pdf (p.1), Segment 116+670 to 117+240 (TCS-1) states length 750 m, whereas exact chainage subtraction (117240 m - 116670 m) equals 570 m (difference: 180 m).",
+      "severity": "Critical",
+      "rule_id": "GEOM-CHAINAGE-001",
+      "observed_value": "750 m",
+      "comparison_value": "570 m",
+      "expected_value": "570 m",
+      "units": "m",
+      "numerical_difference": "180",
+      "supporting_references": [
+        {
+          "document_id": "80818498-106d-4aad-8c84-e8b65cfcab8c",
+          "original_filename": "Demo_TCS_Drawing.pdf",
+          "page_number": 1,
+          "printed_page_label": null,
+          "section": "TCS LOCATION: Sr. No. 1 Chainage 116+670 to 117+240 Length 750 m",
+          "table_or_drawing_id": "TCS_SCHEDULE",
+          "bounding_box": {
+            "x0": 50.0,
+            "y0": 224.18,
+            "x1": 68.35,
+            "y1": 239.29,
+            "page_width": 1191.0,
+            "page_height": 842.0,
+            "rotation": 0,
+            "coordinate_system": "pdf_points_top_left"
+          },
+          "source_text": "From 116+670 | To 117+240 | Length 750 m | TCS-1 | TCS LOCATION: Sr. No. 1 Chainage 116+670 to 117+240 Length 750 m",
+          "extraction_method": "pymupdf"
+        }
+      ],
+      "applicable_standard": null,
+      "suggested_corrective_action": "Correct the stated segment length for Segment 116+670 to 117+240 (TCS-1) to 5.7E+2 m or verify the start/end chainage bounds.",
+      "verification_checks": [
+        {
+          "check_name": "chainage_interval_arithmetic",
+          "passed": true,
+          "detail": "Decimal(1.1724E+5) - Decimal(1.1667E+5) = 5.7E+2 m != 750 m"
+        },
+        {
+          "check_name": "independent_critic_deterministic",
+          "passed": true,
+          "detail": "Checked unit equivalence, semantic quantity identity, and citation presence."
+        }
+      ],
+      "extraction_uncertainty": "LOW",
+      "reflection_outcome": "Cycle 1: Deterministic reflection verified provenance & units.",
+      "machine_status": "VERIFIED_CANDIDATE",
+      "human_review_status": "PENDING",
+      "human_review_notes": null,
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "created_at": "2026-12-02T17:26:33.531399",
+      "updated_at": "2026-12-02T17:26:33.531400"
+    }
+  ],
+  "methodology_and_limitations": "Phase 1 deterministic consistency validation: extracts native PDF/tabular text with bounding-box provenance, normalises chainages (keeping existing/proposed/design separate) and Pint/Decimal units, matches structures conservatively, and reports verified numerical discrepancies."
+}

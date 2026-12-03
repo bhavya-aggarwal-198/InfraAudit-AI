@@ -1,0 +1,6 @@
+finding_id,severity,pipeline,entity_id,title,observed_value,comparison_value,difference,units,machine_status,human_review_status,citations
+af12b54c-85ec-473f-ad18-aad26db8f51f,Critical,consistency,TCS:TCS-1,Internal Bc Thickness conflict in TCS-1 (Demo_TCS_Drawing.pdf),10 mm,40 mm,30,mm,VERIFIED_CANDIDATE,PENDING,Demo_TCS_Drawing.pdf p.1; Demo_TCS_Drawing.pdf p.1
+84e73b8c-71c3-4706-9df9-a647fcf9c674,Critical,consistency,TCS:TCS-1,Internal Carriageway Width conflict in TCS-1 (Demo_TCS_Drawing.pdf),5 m,7 m,2,m,VERIFIED_CANDIDATE,PENDING,Demo_TCS_Drawing.pdf p.1; Demo_TCS_Drawing.pdf p.1
+499718c5-7d6a-47e8-9770-0d19dc13efd7,Critical,consistency,TCS:TCS-1,Internal Effective Cbr Percent conflict in TCS-1 (Demo_TCS_Drawing.pdf),10 %,2 %,8,%,VERIFIED_CANDIDATE,PENDING,Demo_TCS_Drawing.pdf p.1; Demo_TCS_Drawing.pdf p.1
+08686f9f-0e51-443e-b602-57a02f1cb7cf,Critical,consistency,ROAD_SEGMENT:TCS-1:1,Segment Length discrepancy for Segment 116+670 to 117+240 (TCS-1),750 m,570 m,180,m,VERIFIED_CANDIDATE,PENDING,Demo_TCS_Schedule.pdf p.1; Demo_TCS_Drawing.pdf p.1
+8e8f2a1e-3fcb-4471-8399-316cc119e58e,Critical,geometry,seg_TCS-1_116+670_117+240,Chainage arithmetic mismatch for Segment 116+670 to 117+240 (TCS-1),750 m,570 m,180,m,VERIFIED_CANDIDATE,PENDING,Demo_TCS_Drawing.pdf p.1
