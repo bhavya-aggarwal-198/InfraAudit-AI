@@ -106,8 +106,8 @@ def _check_internal_tcs_conflicts(
     by_doc_tcs: dict[tuple[str, str, str, QuantityType], list[EngineeringFactRead]] = {}
     for f in facts:
         if f.entity_type == EntityType.TCS and f.structure_code and f.quantity_type in internal_check_types:
-            # Do not flag different schedule rows' descriptions as an "internal" conflict
-            if "(schedule_description)" in f.entity_name:
+            # Schedule/title/dimension descriptions are merged separately; they are not internal pavement facts.
+            if "(schedule_description)" in f.entity_name or "(drawing_title)" in f.entity_name:
                 continue
             comp = _component_from_fact(f)
             scope = "title_vs_dim" if qtype_is_title_dim(f.quantity_type) else comp

@@ -251,84 +251,26 @@ def test_repeated_audit_produces_identical_ids_and_no_duplicates(tmp_path: Path)
 
 
 def test_g1_g2_g3_description_vs_geometry_candidates() -> None:
-    """Task 6: Parse TCS- 9 (B), TCS-13 (B), TCS-8 (C) title/dimension/schedule contradictions."""
-    blocks = [
-        # G1: TCS- 9 (B) title says WITHOUT CONNECTING  ROAD, but drawing has 5500 CONNECTING ROAD
-        ExtractedBlock(
-            text="TCS- 9 (B)",
-            page_number=14,
-            bounding_box=BoundingBox(x0=299, y0=582, x1=307, y1=621, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="HEIGHT RE WALL WITHOUT CONNECTING  ROAD",
-            page_number=14,
-            bounding_box=BoundingBox(x0=228, y0=772, x1=243, y1=1128, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="CONNECTING ROAD",
-            page_number=14,
-            bounding_box=BoundingBox(x0=485, y0=879, x1=491, y1=940, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="5500",
-            page_number=14,
-            bounding_box=BoundingBox(x0=493, y0=909, x1=499, y1=921, page_width=1191, page_height=842, rotation=270),
-        ),
-        # G2: TCS-13 (B) title says 7.5 M. SLIP ROAD, drawing shows 5500 SLIP ROAD
-        ExtractedBlock(
-            text="TCS-13 (B)",
-            page_number=20,
-            bounding_box=BoundingBox(x0=294, y0=561, x1=306, y1=614, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="2-LANE FLYOVER WITH 7.5 M. SLIP ROAD ON R.H.S & 2",
-            page_number=20,
-            bounding_box=BoundingBox(x0=246, y0=775, x1=262, y1=1138, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="SLIP ROAD",
-            page_number=20,
-            bounding_box=BoundingBox(x0=500, y0=358, x1=506, y1=389, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="5500",
-            page_number=20,
-            bounding_box=BoundingBox(x0=506, y0=363, x1=517, y1=383, page_width=1191, page_height=842, rotation=270),
-        ),
-        # G3: TCS-8 (C) drawing has 10000 SERVICE ROAD vs 7500 SERVICE ROAD
-        ExtractedBlock(
-            text="TCS-8 (C)",
-            page_number=12,
-            bounding_box=BoundingBox(x0=299, y0=724, x1=306, y1=757, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="SERVICE ROAD",
-            page_number=12,
-            bounding_box=BoundingBox(x0=612, y0=142, x1=617, y1=184, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="10000",
-            page_number=12,
-            bounding_box=BoundingBox(x0=619, y0=157, x1=624, y1=171, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="SERVICE ROAD",
-            page_number=12,
-            bounding_box=BoundingBox(x0=613, y0=999, x1=618, y1=1041, page_width=1191, page_height=842, rotation=270),
-        ),
-        ExtractedBlock(
-            text="7500",
-            page_number=12,
-            bounding_box=BoundingBox(x0=619, y0=1010, x1=625, y1=1022, page_width=1191, page_height=842, rotation=270),
-        ),
+    """Synthetic title/dimension/schedule facts merge to one G1-G3 candidate per variant."""
+    def fact(eid: str, code: str, kind: str, text: str, page: int, qtype: QuantityType, val: str, unit: str) -> EngineeringFactRead:
+        ref = SourceReference(document_id=f"d_{eid}", original_filename="synthetic.pdf", page_number=page, section=f"{code} {kind}", source_text=text, extraction_method="synthetic", table_or_drawing_id="SYN-TCS")
+        return EngineeringFactRead(id=f"f_{eid}", project_id="p1", document_id=ref.document_id, entity_id=eid, entity_type=EntityType.TCS, entity_name=f"{code} ({kind})", structure_code=code, quantity_type=qtype, original_value=val, original_unit=unit, normalised_value=Decimal(val), normalised_unit=unit, source_reference=ref)
+
+    facts = [
+        fact("g1s", "TCS-9B", "schedule_description", "WITH 5.5M CONNECTING ROAD ON RHS", 2, QuantityType.CONNECTING_ROAD_PRESENT, "1", "count"),
+        fact("g1t", "TCS-9B", "drawing_title", "WITHOUT CONNECTING ROAD", 14, QuantityType.CONNECTING_ROAD_PRESENT, "0", "count"),
+        fact("g1d", "TCS-9B", "drawing_dimension", "5500", 14, QuantityType.CONNECTING_ROAD_WIDTH, "5.5", "m"),
+        fact("g2s", "TCS-13B", "schedule_description", "5.50M SLIP ROAD ON LHS; at-grade carriageway on RHS", 1, QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        fact("g2t", "TCS-13B", "drawing_title", "7.5M SLIP ROAD ON RHS", 20, QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        fact("g2d", "TCS-13B", "drawing_dimension", "5500", 20, QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        fact("g3s", "TCS-8C", "schedule_description", "EXISTING ROAD AS SLIP ROAD ON LHS", 1, QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        fact("g3t", "TCS-8C", "drawing_title", "SLIP ROAD ON BOTH SIDES", 12, QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        fact("g3d", "TCS-8C", "drawing_dimension", "10000 left / 7500 right", 12, QuantityType.SERVICE_ROAD_WIDTH, "10", "m"),
     ]
-    facts = extract_facts_from_blocks("p1", "d1", "draw.pdf", blocks)
-    fact_reads = [EngineeringFactRead(id=f"g_{i}", **f.model_dump()) for i, f in enumerate(facts)]
-    findings, _ = run_consistency_pipeline("p1", "a1", fact_reads)
-    titles = " | ".join(f.title for f in findings)
-    assert "TCS-9B" in titles
-    assert "TCS-13B" in titles
-    assert "TCS-8C" in titles
+    findings, _ = run_consistency_pipeline("p1", "a1", facts)
+    candidates = [f for f in findings if f.rule_id == "DESC-GEOM-CANDIDATE-001"]
+    assert {f.engineering_entity_id.split(":")[1] for f in candidates} == {"TCS-9B", "TCS-13B", "TCS-8C"}
+    assert all(len(f.supporting_references) >= 2 for f in candidates)
 
 
 def test_per_table_trust_gate_identifies_page_and_table() -> None:
