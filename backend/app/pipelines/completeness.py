@@ -39,7 +39,8 @@ def run_completeness_pipeline(
                     engineering_entity_id=rep.entity_id,
                     title=f"Missing required schedule fields for {rep.entity_name}",
                     description=(
-                        f"Structure '{rep.entity_name}' in {ref.original_filename} (p.{ref.page_number}) "
+                        f"Structure '{rep.entity_name}' in {ref.original_filename} "
+                        f"(p.{ref.page_number}{', ' + ref.section if ref.section else ''}) "
                         f"is missing required checklist fields: {', '.join(missing)}."
                     ),
                     severity=Severity.MAJOR.value,

@@ -142,3 +142,37 @@ def test_langgraph_workflow_runs_bounded_reflection_and_critic() -> None:
     assert "critic" in res["node_trace"]
     assert "deterministic_verifier" in res["node_trace"]
     assert len(res["verified_findings"]) == 1
+
+
+def test_completeness_prints_full_entity_name_and_documented_required_fields() -> None:
+    fact = _fact("bridge_full", QuantityType.CARRIAGEWAY_WIDTH, "12.0")
+    fact.entity_name = "2-LANE FLYOVER WITH 7.5 M SLIP ROAD ON RHS"
+    fact.entity_type = EntityType.FLYOVER
+    fact.source_reference.section = "Schedule row 7"
+
+    findings, checked = run_completeness_pipeline("p1", "a1", [fact])
+
+    assert checked == 1
+    assert len(findings) == 1
+    assert findings[0].title == "Missing required schedule fields for 2-LANE FLYOVER WITH 7.5 M SLIP ROAD ON RHS"
+    assert "Schedule row 7" in findings[0].description
+    assert findings[0].comparison_value is not None
+    assert "chainage_location" in findings[0].comparison_value
+    assert "overall_bridge_length" in findings[0].comparison_value
+    assert "ent_" not in findings[0].title
+
+
+def test_anomaly_pipeline_exposes_mad_method_and_threshold() -> None:
+    facts = [
+        _fact("outlier1", QuantityType.SEGMENT_LENGTH, "1450", etype=EntityType.ROAD_SEGMENT),
+        _fact("outlier2", QuantityType.SEGMENT_LENGTH, "1460", etype=EntityType.ROAD_SEGMENT),
+        _fact("outlier3", QuantityType.SEGMENT_LENGTH, "1480", etype=EntityType.ROAD_SEGMENT),
+        _fact("outlier4", QuantityType.SEGMENT_LENGTH, "1500", etype=EntityType.ROAD_SEGMENT),
+        _fact("outlier5", QuantityType.SEGMENT_LENGTH, "1610", etype=EntityType.ROAD_SEGMENT),
+    ]
+
+    findings, checked = run_anomaly_pipeline("p1", "a1", facts, z_threshold=3.5)
+
+    assert checked == 5
+    assert all("MAD" in check.detail for finding in findings for check in finding.verification_checks)
+    assert all("threshold=3.5" in check.detail for finding in findings for check in finding.verification_checks)

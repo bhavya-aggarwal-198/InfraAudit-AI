@@ -60,7 +60,10 @@ def run_anomaly_pipeline(
                             VerificationCheck(
                                 check_name="mad_outlier_check",
                                 passed=True,
-                                detail=f"n={len(gfacts)}, median={med:.2f}, MAD={mad:.2f}, mod_z={mod_z:.2f}",
+                                detail=(
+                                    f"MAD modified Z method: n={len(gfacts)}, median={med:.2f}, "
+                                    f"MAD={mad:.2f}, mod_z={mod_z:.2f}, threshold={z_threshold:.1f}"
+                                ),
                             )
                         ],
                         machine_status=MachineStatus.NEEDS_REVIEW.value,
