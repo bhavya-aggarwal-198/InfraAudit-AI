@@ -175,3 +175,21 @@ def test_completeness_pipeline_is_not_applicable_without_documented_rule() -> No
     findings, checked = run_completeness_pipeline("p1", "a1", facts)
     assert checked == 0
     assert findings == []
+
+
+def test_mad_does_not_flag_normal_grid_segments_1450_1480() -> None:
+    facts = [
+        _fact("s1450", QuantityType.SEGMENT_LENGTH, "1450", etype=EntityType.ROAD_SEGMENT),
+        _fact("s1460", QuantityType.SEGMENT_LENGTH, "1460", etype=EntityType.ROAD_SEGMENT),
+        _fact("s1480", QuantityType.SEGMENT_LENGTH, "1480", etype=EntityType.ROAD_SEGMENT),
+        _fact("s1500", QuantityType.SEGMENT_LENGTH, "1500", etype=EntityType.ROAD_SEGMENT),
+        _fact("s1610", QuantityType.SEGMENT_LENGTH, "1610", etype=EntityType.ROAD_SEGMENT),
+    ]
+
+    findings, checked = run_anomaly_pipeline("p1", "a1", facts, z_threshold=3.5)
+
+    assert checked == 5
+    titled_values = " ".join(f.title for f in findings)
+    assert "1450" not in titled_values
+    assert "1460" not in titled_values
+    assert "1480" not in titled_values

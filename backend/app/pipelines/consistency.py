@@ -240,6 +240,35 @@ def _description_geometry_candidates(
             conflict = True
             claim = "schedule and drawing title differ on slip-road presence/side"
 
+        dimension_facts = [
+            fact for fact in tcs_facts
+            if fact.quantity_type in {
+                QuantityType.SLIP_ROAD_WIDTH,
+                QuantityType.SERVICE_ROAD_WIDTH,
+                QuantityType.CONNECTING_ROAD_WIDTH,
+            } and "schedule_description" not in fact.entity_name.lower()
+        ]
+        if dimension_facts:
+            schedule_width_values = sorted({
+                fact.normalised_value
+                for fact in tcs_facts
+                if "schedule_description" in fact.entity_name.lower()
+                and fact.quantity_type in {
+                    QuantityType.SLIP_ROAD_WIDTH,
+                    QuantityType.SERVICE_ROAD_WIDTH,
+                    QuantityType.CONNECTING_ROAD_WIDTH,
+                }
+            })
+            drawing_width_values = sorted({fact.normalised_value for fact in dimension_facts})
+            if (
+                schedule_width_values
+                and drawing_width_values
+                and schedule_width_values != drawing_width_values
+                and ("SLIP ROAD" in schedule or "SLIP ROAD" in drawing)
+            ):
+                conflict = True
+                claim = "drawing title/dimension width differs from schedule road width"
+
         if conflict:
             candidates = drawing_refs + [
                 fact.source_reference
