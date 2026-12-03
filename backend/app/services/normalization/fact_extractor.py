@@ -154,10 +154,15 @@ _TABLE_RE = re.compile(r"^(table\s+[\d.]+|schedule\s+[A-Za-z0-9.-]+)", re.IGNORE
 def _detect_entity(text: str) -> tuple[EntityType, str, str | None] | None:
     # Do not trigger bridge/flyover entity hijacking on TCS schedule descriptions or generic prose
     lower = text.lower()
-    if _TCS_CODE_RE.search(text) or "flyover with" in lower or "re wall" in lower or "approach" in lower:
+    if _TCS_CODE_RE.search(text) or "re wall" in lower or "approach" in lower:
         return None
     code_match = _STRUCTURE_CODE_RE.search(text)
     structure_code = code_match.group(1).upper() if code_match else None
+
+    if "flyover" in lower:
+        clean_name = " ".join(text.split())
+        if clean_name:
+            return EntityType.FLYOVER, clean_name[:200], structure_code
 
     for etype, pattern in _ENTITY_PATTERNS:
         m = pattern.search(text)

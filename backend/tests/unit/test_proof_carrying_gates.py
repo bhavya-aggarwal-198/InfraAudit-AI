@@ -343,6 +343,30 @@ def test_split_table_union_corrupted_row_marks_all_tables_suspect() -> None:
     assert findings == []
 
 
+def test_flyover_name_is_full_text_not_truncated_or_raw_id() -> None:
+    from app.services.normalization.fact_extractor import extract_facts_from_blocks
+
+    blocks = [
+        ExtractedBlock(
+            text="FLYOVER WITH 7.5 M SLIP ROAD ON RHS",
+            page_number=7,
+            bounding_box=BoundingBox(x0=1, y0=1, x1=20, y1=20, page_width=100, page_height=100),
+            block_type="text",
+        ),
+        ExtractedBlock(
+            text="123+400",
+            page_number=7,
+            bounding_box=BoundingBox(x0=21, y0=1, x1=40, y1=20, page_width=100, page_height=100),
+            block_type="text",
+        ),
+    ]
+    facts = extract_facts_from_blocks("p1", "d1", "schedule.pdf", blocks)
+    flyovers = [fact for fact in facts if fact.entity_type == EntityType.FLYOVER]
+    assert flyovers
+    assert flyovers[0].entity_name == "FLYOVER WITH 7.5 M SLIP ROAD ON RHS"
+    assert "ent_" not in flyovers[0].entity_name
+
+
 def test_tcs_component_scope_uses_source_section_not_generic_side_name() -> None:
     def fact_with_scope(eid: str, val: str, section: str) -> EngineeringFactRead:
         ref = SourceReference(
