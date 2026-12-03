@@ -32,3 +32,5 @@
 | 2026-12-03 15:35 | Completed G4-G9 synthetic coverage, MAD peer rationale, and stale completeness benchmark updates | `pytest -q && ruff check app tests` | Full suite and lint pass before original re-audit; 1450/1460/1480 remain below threshold while 1610/1860/1970 require mod_z > 3.5. | Commit, reprocess private PDFs, rerun original audit, print final proof. |
 
 | 2026-12-03 21:05 | Fixed false road-width OCR facts and G1-G3 synthetic source merge | `pytest -q && ruff check app tests` | 48/48 passed; Ruff passed; road dimensions now require 3500mm+ and schedule/title facts are excluded from internal comparisons. | Reprocess originals, rerun audit, collect final finding table. |
+
+| 2026-12-03 21:25 | Capped OCR-inferred road/component widths to 3500-20000 mm | `pytest -q && ruff check app tests` | 48/48 tests passed; Ruff passed; prevents OCR fragments such as 949219 mm from becoming carriageway/road widths. | Reprocess originals and rerun final audit. |

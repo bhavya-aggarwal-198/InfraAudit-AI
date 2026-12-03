@@ -543,15 +543,15 @@ def _extract_tcs_drawing_facts(
                 nearby_ctx = " ".join(nearby_labels)
 
                 inferred_qtype: QuantityType | None = None
-                if val_num >= Decimal(3500) and (
+                if val_num >= Decimal(3500) and val_num <= Decimal(20000) and (
                     "CARRIAGEWAY" in nearby_ctx or "CARRIGEWAY" in nearby_ctx
                 ):
                     inferred_qtype = QuantityType.CARRIAGEWAY_WIDTH
-                elif val_num >= Decimal(3500) and "CONNECTING ROAD" in nearby_ctx:
+                elif val_num >= Decimal(3500) and val_num <= Decimal(20000) and "CONNECTING ROAD" in nearby_ctx:
                     inferred_qtype = QuantityType.CONNECTING_ROAD_WIDTH
-                elif val_num >= Decimal(3500) and "SLIP ROAD" in nearby_ctx:
+                elif val_num >= Decimal(3500) and val_num <= Decimal(20000) and "SLIP ROAD" in nearby_ctx:
                     inferred_qtype = QuantityType.SLIP_ROAD_WIDTH
-                elif val_num >= Decimal(3500) and "SERVICE ROAD" in nearby_ctx:
+                elif val_num >= Decimal(3500) and val_num <= Decimal(20000) and "SERVICE ROAD" in nearby_ctx:
                     inferred_qtype = QuantityType.SERVICE_ROAD_WIDTH
                 elif "PAVED" in nearby_ctx:
                     inferred_qtype = QuantityType.PAVED_SHOULDER_WIDTH
