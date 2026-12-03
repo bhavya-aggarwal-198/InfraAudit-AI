@@ -13,11 +13,16 @@ def run_registered_pipeline(
     audit_id: str,
     facts: list[EngineeringFactRead],
     suspect_document_ids: set[str] | None = None,
+    suspect_tables: set[tuple[str, int, str]] | None = None,
 ) -> tuple[bool, list[FindingCreate], int]:
     """Run a fact-based validation pipeline by name."""
     if pipeline_name == "geometry":
         findings, count = run_geometry_pipeline(
-            project_id, audit_id, facts, suspect_document_ids=suspect_document_ids
+            project_id,
+            audit_id,
+            facts,
+            suspect_document_ids=suspect_document_ids,
+            suspect_tables=suspect_tables,
         )
         return True, findings, count
     if pipeline_name == "completeness":

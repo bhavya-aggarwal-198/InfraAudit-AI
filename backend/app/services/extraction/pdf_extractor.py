@@ -1,5 +1,6 @@
 """PDF text and bounding-box extraction using PyMuPDF (fitz)."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from app.schemas.common import BoundingBox
 from app.schemas.engineering import ExtractedBlock
 from app.services.extraction.drawing_analyzer import (
     extract_drawing_crop_blocks,
+    extract_full_page_location_table_block,
     is_drawing_page,
 )
 from app.services.extraction.page_cache import PageExtractionCache
@@ -128,6 +130,21 @@ def extract_pdf_pages(
                 if crop_blocks:
                     blocks.extend(crop_blocks)
                     raw_text = raw_text + "\n" + "\n".join(b.text for b in crop_blocks)
+                    has_chainage_crop = any(
+                        "OCR_TABLE:" in block.text
+                        and re.search(r"\d{2,4}\+\d{3}", block.text)
+                        for block in crop_blocks
+                    )
+                    if has_chainage_crop:
+                        table_block = extract_full_page_location_table_block(
+                            page,
+                            sha256_hash,
+                            page_num,
+                            label,
+                        )
+                        if table_block is not None:
+                            blocks.append(table_block)
+                            raw_text += "\n" + table_block.text
 
             page_type = (
                 "DRAWING"

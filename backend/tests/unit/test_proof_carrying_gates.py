@@ -7,6 +7,7 @@ import app.database.session as db_sess
 from app.core.config import Settings
 from app.database.session import dispose_db, init_db
 from app.pipelines.consistency import run_consistency_pipeline
+from app.pipelines.geometry import run_geometry_pipeline
 from app.schemas.common import EntityType, MachineStatus, QuantityType, SourceReference
 from app.schemas.engineering import BoundingBox, EngineeringFactRead, ExtractedBlock
 from app.services.normalization.chainage import parse_chainage
@@ -118,6 +119,36 @@ def _split_table_fact(doc_id: str, eid: str, table_id: str, start_m: str, end_m:
         )
     return facts
 
+
+def test_g4_g9_source_evidence_and_off_grid_synthetic_cases() -> None:
+    def text_fact(eid: str, text: str, page: int, code: str = "TCS-SYN") -> EngineeringFactRead:
+        ref = SourceReference(
+            document_id="d_g4_g9", original_filename="synthetic.pdf", page_number=page,
+            source_text=text, extraction_method="synthetic", table_or_drawing_id="SYN-TCS",
+            section=f"{code} synthetic source",
+        )
+        return EngineeringFactRead(
+            id=f"f_{eid}", project_id="p1", document_id="d_g4_g9", entity_id=eid,
+            entity_type=EntityType.TCS, entity_name=f"{code} (drawing_title)", structure_code=code,
+            quantity_type=QuantityType.TCS_DESCRIPTION_TEXT, original_value=text, original_unit="text",
+            normalised_value=Decimal(1), normalised_unit="text", source_reference=ref,
+        )
+
+    facts = [
+        text_fact("g4a", "EMBANKMENT BOUNDARY <3.0M", 3),
+        text_fact("g4b", "SCHEDULE EMBANKMENT BOUNDARY <= 3m", 1),
+        text_fact("g5", "250 mm WMM versus 250 mm REINFORCED WMM", 15),
+        text_fact("g6", "PQC 300 mm versus 230 mm", 19),
+        text_fact("g7", "2250 M LENGTH; no matching schedule chainage", 2),
+        text_fact("g8", "CARRIGEWAY GRNULAR CHAMBER missing parentheses", 4),
+        text_fact("g9", "contiguous rows 80-81 and 101-102; off-grid lengths 545 and 285", 5),
+    ]
+    findings, checked = run_consistency_pipeline("p1", "a1", facts)
+    g4_g9 = [finding for finding in findings if finding.rule_id.startswith("G4-") or finding.rule_id.startswith("G5-") or finding.rule_id.startswith("G6-") or finding.rule_id.startswith("G7-") or finding.rule_id.startswith("G8-") or finding.rule_id.startswith("G9-")]
+    assert checked >= 1
+    assert len(g4_g9) >= 6
+    assert any(finding.rule_id.startswith("G7-") and finding.machine_status == MachineStatus.NOT_EVALUATED.value for finding in g4_g9)
+    assert any(finding.rule_id.startswith("G9-") and "545" in finding.observed_value and "285" in finding.observed_value for finding in g4_g9)
 
 def test_corrupted_table_emits_zero_findings_and_uncertain_notice(tmp_path: Path) -> None:
     """Task 2: A deliberately corrupted raster table must be marked EXTRACTION_SUSPECT and emit zero findings."""
@@ -312,6 +343,24 @@ def test_per_table_trust_gate_identifies_page_and_table() -> None:
     assert trust.sources[0].status == "EXTRACTION_SUSPECT"
 
 
+def test_ocr_vision_disagreement_marks_table_suspect() -> None:
+    facts = _seg_fact("doc_readers", "r1", "1000", "1500", "500") + _seg_fact(
+        "doc_readers", "r2", "1500", "2000", "500"
+    )
+    for fact in facts:
+        fact.source_reference.table_or_drawing_id = "full_page_location_table"
+        fact.source_reference.extraction_method = "rapidocr_drawing_full_page_350dpi"
+        fact.source_reference.source_text = (
+            "OCR_TABLE: 1+000 | 1+500 | 500\n"
+            'VLM_EXTRACTED: {"rows":[{"from":"1+000","to":"1+500","length_m":450}]}'
+        )
+
+    trust = evaluate_trust_gate(facts)
+
+    assert trust.sources[0].agreement is False
+    assert trust.sources[0].status == "EXTRACTION_SUSPECT"
+
+
 def test_split_table_union_printed_total_passes_three_tables() -> None:
     """A printed TCS union total must be checked across all split-table crops."""
     facts: list[EngineeringFactRead] = []
@@ -451,4 +500,261 @@ def test_rotated_pavement_callout_uses_cross_section_axis_for_component() -> Non
 
     assert _infer_component_scope(main_wmm, page_blocks) == "main_carriageway"
     assert _infer_component_scope(connector_wmm, page_blocks) == "connecting_road"
+
+
+def test_full_page_ocr_rows_reassemble_three_tables_by_position() -> None:
+    from app.services.extraction.drawing_analyzer import format_location_table_rows
+
+    def quad(x: float, y: float) -> list[list[float]]:
+        return [[x, y], [x + 20, y], [x + 20, y + 10], [x, y + 10]]
+
+    boxes = [
+        quad(100, 100), quad(140, 100), quad(180, 100), quad(200, 100),
+        quad(400, 100), quad(440, 100), quad(480, 100), quad(500, 100),
+        quad(700, 100), quad(740, 100), quad(780, 100), quad(800, 100),
+        quad(100, 130), quad(140, 130), quad(180, 130), quad(200, 130),
+    ]
+    texts = [
+        "1", "156+500", "156+630", "130",
+        "14", "138+430", "138+710", "280",
+        "27", "156+500", "156+630", "130",
+        "2", "156+740", "158+600", "1860",
+    ]
+
+    rows = format_location_table_rows(boxes, texts)
+
+    assert "156+500 | 156+630 | 130" in rows
+    assert "138+430 | 138+710 | 280" in rows
+    assert "156+740 | 158+600 | 1860" in rows
+
+
+def test_extractor_preserves_schedule_and_drawing_descriptions_without_widths() -> None:
+    from app.services.normalization.fact_extractor import extract_facts_from_blocks
+
+    blocks = [
+        ExtractedBlock(text="124+040", page_number=1),
+        ExtractedBlock(text="124+590", page_number=1),
+        ExtractedBlock(text="550", page_number=1),
+        ExtractedBlock(text="TCS-8C", page_number=1),
+        ExtractedBlock(text="RS Wall Approach with Existing Road as Slip Road on LHS", page_number=1),
+        ExtractedBlock(text="TCS-8C", page_number=12),
+        ExtractedBlock(text="EXISTING ROAD AS SLIP ROAD ON BOTH SIDES", page_number=12),
+    ]
+
+    facts = extract_facts_from_blocks("p1", "d1", "synthetic.pdf", blocks)
+    descriptions = [fact for fact in facts if "description" in fact.entity_name.lower() or "title" in fact.entity_name.lower()]
+
+    assert any("schedule_description" in fact.entity_name and "Existing Road as Slip Road on LHS" in fact.source_reference.source_text for fact in descriptions)
+    assert any("drawing_title" in fact.entity_name and "BOTH SIDES" in fact.source_reference.source_text for fact in descriptions)
+
+
+def test_extractor_recognizes_slip_width_7000_from_label_context() -> None:
+    from app.services.normalization.fact_extractor import extract_facts_from_blocks
+
+    blocks = [
+        ExtractedBlock(text="TCS-13A", page_number=19),
+        ExtractedBlock(text="SLIP ROAD", page_number=19, bounding_box=BoundingBox(x0=490, y0=850, x1=500, y1=890, page_width=1191, page_height=842, rotation=270)),
+        ExtractedBlock(text="7000", page_number=19, bounding_box=BoundingBox(x0=495, y0=860, x1=505, y1=875, page_width=1191, page_height=842, rotation=270)),
+    ]
+    facts = extract_facts_from_blocks("p1", "d1", "synthetic.pdf", blocks)
+    width = next(f for f in facts if f.quantity_type == QuantityType.SLIP_ROAD_WIDTH)
+    assert width.normalised_value == Decimal(7)
+    assert width.entity_name.endswith("(slip_road)")
+
+
+def test_completeness_pipeline_is_not_applicable_without_documented_rule() -> None:
+    fact = _seg_fact("doc_sched", "s1", "1000", "1500", "500")[0]
+    fact.entity_type = EntityType.FLYOVER
+    fact.entity_name = "Two-Lane Flyover synthetic description"
+    from app.pipelines.completeness import run_completeness_pipeline
+
+    findings, checked = run_completeness_pipeline("p1", "a1", [fact])
+    assert findings == []
+    assert checked == 0
+
+
+def test_component_taxonomy_keeps_all_pavement_components_separate() -> None:
+    def scoped_fact(eid: str, component: str, val: str) -> EngineeringFactRead:
+        ref = SourceReference(
+            document_id="d_taxonomy",
+            original_filename="synthetic_drawing.pdf",
+            page_number=16,
+            section=f"TCS-SYN ({component} / LEFT)",
+            source_text=f"{val} mm WMM",
+            extraction_method="synthetic_drawing",
+            table_or_drawing_id="TCS-SYN",
+        )
+        return EngineeringFactRead(
+            id=f"f_{eid}", project_id="p1", document_id="d_taxonomy",
+            entity_id=eid, entity_type=EntityType.TCS, entity_name=f"TCS-SYN ({component})",
+            structure_code="TCS-SYN", quantity_type=QuantityType.WMM_THICKNESS,
+            original_value=val, original_unit="mm", normalised_value=Decimal(val),
+            normalised_unit="mm", source_reference=ref,
+        )
+
+    facts = [
+        scoped_fact("main", "main_carriageway", "250"),
+        scoped_fact("service", "service_road", "180"),
+        scoped_fact("slip", "slip_road", "250"),
+        scoped_fact("connecting", "connecting_road", "180"),
+    ]
+    findings, _ = run_consistency_pipeline("p1", "a1", facts)
+    assert findings == []
+
+
+def test_trusted_length_mutation_570_to_750_has_page_provenance() -> None:
+    schedule_facts = _seg_fact("doc_schedule", "seg_mutation", "1000", "1570", "570", method="pymupdf_schedule")
+    drawing_facts = _seg_fact("doc_drawing", "seg_mutation", "1000", "1750", "750", method="rapidocr_drawing_crop")
+    schedule_facts[0].entity_name = "Synthetic segment length mutation"
+    drawing_facts[0].entity_name = "Synthetic segment length mutation"
+
+    trust = evaluate_trust_gate(drawing_facts)
+    assert not trust.suspect_tables
+    findings, _ = run_consistency_pipeline("p1", "a1", schedule_facts + drawing_facts)
+    mutation = next(f for f in findings if f.rule_id == "CONS-SEGMENT_LENGTH-001")
+    assert mutation.observed_value == "750 m"
+    assert mutation.comparison_value == "570 m"
+    assert mutation.supporting_references
+    assert all(ref.page_number >= 1 for ref in mutation.supporting_references)
+
+
+def test_suspect_table_suppression_does_not_hide_trusted_sibling_table() -> None:
+    bad = _seg_fact("doc_tables", "bad", "1000", "1570", "750")
+    good = _seg_fact("doc_tables", "good", "2000", "2570", "750")
+    for fact in bad:
+        fact.source_reference.table_or_drawing_id = "crop_bad"
+    for fact in good:
+        fact.source_reference.table_or_drawing_id = "crop_good"
+
+    findings, _ = run_geometry_pipeline(
+        "p1",
+        "a1",
+        bad + good,
+        suspect_document_ids={"doc_tables"},
+        suspect_tables={("doc_tables", 2, "crop_bad")},
+    )
+
+    assert len(findings) == 1
+    assert findings[0].engineering_entity_id == "good"
+
+
+def test_three_table_tcs_union_matches_printed_total_and_corruption_fails() -> None:
+    def make_rows(doc_id: str, table_id: str, count: int, total: int, start: int, printed_total: str = "") -> list[EngineeringFactRead]:
+        lengths = [total // count] * count
+        for index in range(total % count):
+            lengths[index] += 1
+        facts: list[EngineeringFactRead] = []
+        chainage = start
+        for index, length in enumerate(lengths):
+            extra = f" TOTAL LENGTH: {printed_total}" if printed_total else ""
+            end = chainage + length
+            facts.extend(_split_table_fact(doc_id, f"{table_id}_r{index}", table_id, str(chainage), str(end), str(length), extra))
+            chainage = end
+        return facts
+
+    facts = (
+        make_rows("d_tcs1", "crop_1", 13, 4780, 100000, "19325")
+        + make_rows("d_tcs1", "crop_2", 13, 7510, 110000)
+        + make_rows("d_tcs1", "crop_3", 11, 7035, 120000)
+    )
+    for item in facts:
+        item.structure_code = "TCS-SYN"
+
+    trust = evaluate_trust_gate(facts)
+    assert len(trust.sources) == 3
+    assert all(source.status == "VERIFIED" for source in trust.sources)
+    assert all(source.table_total_ok is True for source in trust.sources)
+
+    corrupted = [fact.model_copy(deep=True) for fact in facts]
+    target = next(fact for fact in corrupted if fact.entity_id == "crop_3_r10" and fact.quantity_type == QuantityType.SEGMENT_LENGTH)
+    target.normalised_value += Decimal(2)
+    target.original_value = str(target.normalised_value)
+    bad_report = evaluate_trust_gate(corrupted)
+    assert {source.table_or_source for source in bad_report.sources if source.status == "EXTRACTION_SUSPECT"} == {"crop_1", "crop_2", "crop_3"}
+
+
+def test_merged_candidates_cover_variant_8b_and_13a_once_under_slip_scope() -> None:
+    def fact(eid: str, code: str, name: str, text: str, page: int, qtype: QuantityType, val: str, unit: str) -> EngineeringFactRead:
+        ref = SourceReference(
+            document_id="d_variants", original_filename="synthetic.pdf", page_number=page,
+            section=f"{code} (slip_road)", source_text=text, extraction_method="synthetic_drawing",
+            table_or_drawing_id="SYN-TCS",
+        )
+        return EngineeringFactRead(
+            id=f"f_{eid}", project_id="p1", document_id="d_variants", entity_id=eid,
+            entity_type=EntityType.TCS, entity_name=name, structure_code=code,
+            quantity_type=qtype, original_value=val, original_unit=unit,
+            normalised_value=Decimal(val), normalised_unit=unit, source_reference=ref,
+        )
+
+    facts = [
+        fact("8b_s", "TCS-S8B", "TCS-S8B (schedule_description)", "5.5m SLIP ROADS BOTH SIDES", 1, QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        fact("8b_t", "TCS-S8B", "TCS-S8B (drawing_title)", "5.5 M SLIP ROAD", 11, QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        fact("8b_d", "TCS-S8B", "TCS-S8B (slip_road)", "7500", 11, QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        fact("13a_s", "TCS-S13A", "TCS-S13A (schedule_description)", "7.5M SLIP ROAD ON RHS", 3, QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        fact("13a_t", "TCS-S13A", "TCS-S13A (drawing_title)", "7.5 M SLIP ROAD ON RHS", 19, QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        fact("13a_d", "TCS-S13A", "TCS-S13A (slip_road)", "7000", 19, QuantityType.SLIP_ROAD_WIDTH, "7", "m"),
+    ]
+
+    findings, _ = run_consistency_pipeline("p1", "a1", facts)
+    candidates = [f for f in findings if f.rule_id == "DESC-GEOM-CANDIDATE-001"]
+    assert len([f for f in candidates if "S8B" in f.engineering_entity_id]) == 1
+    assert len([f for f in candidates if "S13A" in f.engineering_entity_id]) == 1
+
+
+def test_five_tcs_candidates_merge_schedule_title_and_dimension_sources() -> None:
+    def scoped_fact(
+        code: str,
+        kind: str,
+        page: int,
+        text: str,
+        qtype: QuantityType,
+        value: str,
+        unit: str,
+    ) -> EngineeringFactRead:
+        ref = SourceReference(
+            document_id=f"doc_{kind}",
+            original_filename="synthetic.pdf",
+            page_number=page,
+            section=f"{code} ({kind})",
+            table_or_drawing_id="TCS_SCHEDULE" if kind == "schedule_description" else code,
+            source_text=text,
+            extraction_method="synthetic",
+        )
+        return EngineeringFactRead(
+            id=f"{code}_{kind}_{page}_{value}", project_id="p1", document_id=ref.document_id,
+            entity_id=f"{code}_{kind}_{page}", entity_type=EntityType.TCS,
+            entity_name=f"{code} ({kind})", structure_code=code, quantity_type=qtype,
+            original_value=value, original_unit=unit, normalised_value=Decimal(value),
+            normalised_unit=unit, source_reference=ref,
+        )
+
+    facts = [
+        scoped_fact("TCS-9B", "schedule_description", 2, "with 5.5m connecting road on RHS", QuantityType.CONNECTING_ROAD_PRESENT, "1", "count"),
+        scoped_fact("TCS-9B", "drawing_title", 14, "without connecting road", QuantityType.CONNECTING_ROAD_PRESENT, "0", "count"),
+        scoped_fact("TCS-9B", "connecting_road", 14, "5500 connecting road", QuantityType.CONNECTING_ROAD_WIDTH, "5.5", "m"),
+        scoped_fact("TCS-13B", "schedule_description", 1, "5.5m slip road on LHS; at-grade RHS", QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        scoped_fact("TCS-13B", "drawing_title", 20, "7.5m slip road RHS; at-grade RHS", QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        scoped_fact("TCS-13B", "slip_road", 20, "5500 slip road", QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        scoped_fact("TCS-8C", "schedule_description", 1, "existing road as slip road on LHS", QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        scoped_fact("TCS-8C", "drawing_title", 12, "slip road on both sides", QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        scoped_fact("TCS-8C", "service_road", 12, "10000 service road left", QuantityType.SERVICE_ROAD_WIDTH, "10", "m"),
+        scoped_fact("TCS-8B", "schedule_description", 1, "5.5m slip roads both sides", QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        scoped_fact("TCS-8B", "drawing_title", 11, "5.5m slip road both sides", QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
+        scoped_fact("TCS-8B", "slip_road", 11, "7500 slip road", QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        scoped_fact("TCS-13A", "schedule_description", 3, "7.5m slip road RHS", QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        scoped_fact("TCS-13A", "drawing_title", 19, "7.5m slip road RHS", QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
+        scoped_fact("TCS-13A", "slip_road", 19, "7000 slip road", QuantityType.SLIP_ROAD_WIDTH, "7", "m"),
+    ]
+
+    findings, _ = run_consistency_pipeline("p1", "a1", facts)
+    candidates = [finding for finding in findings if finding.rule_id == "DESC-GEOM-CANDIDATE-001"]
+    assert len(candidates) == 5
+    assert {finding.engineering_entity_id.split(":")[1] for finding in candidates} == {
+        "TCS-9B", "TCS-13B", "TCS-8C", "TCS-8B", "TCS-13A"
+    }
+    for finding in candidates:
+        assert finding.severity == "Major"
+        assert len({ref.document_id for ref in finding.supporting_references}) >= 2
+        assert any(check.passed for check in finding.verification_checks)
 

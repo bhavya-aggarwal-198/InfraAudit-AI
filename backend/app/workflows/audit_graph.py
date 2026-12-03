@@ -36,6 +36,7 @@ def worker_node(state: AuditGraphState) -> dict[str, Any]:
     audit_id = state["audit_id"]
     facts = state.get("facts", [])
     suspect_ids = state.get("suspect_document_ids", set())
+    suspect_tables = state.get("suspect_tables", set())
     plan = state.get("audit_plan", ["consistency"])
 
     candidates: list[FindingCreate] = []
@@ -46,7 +47,11 @@ def worker_node(state: AuditGraphState) -> dict[str, Any]:
     for p in plan:
         if p == "consistency":
             p_findings, compared = run_consistency_pipeline(
-                project_id, audit_id, facts, suspect_document_ids=suspect_ids
+                project_id,
+                audit_id,
+                facts,
+                suspect_document_ids=suspect_ids,
+                suspect_tables=suspect_tables,
             )
             candidates.extend(p_findings)
             total_compared += compared
@@ -55,7 +60,12 @@ def worker_node(state: AuditGraphState) -> dict[str, Any]:
             from app.pipelines.registry import run_registered_pipeline
 
             handled, p_findings, compared = run_registered_pipeline(
-                p, project_id, audit_id, facts, suspect_document_ids=suspect_ids
+                p,
+                project_id,
+                audit_id,
+                facts,
+                suspect_document_ids=suspect_ids,
+                suspect_tables=suspect_tables,
             )
             if handled:
                 candidates.extend(p_findings)

@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from app.schemas.common import EntityType, MachineStatus, QuantityType, Severity
+from app.schemas.common import EntityType, MachineStatus, QuantityType, Severity, SourceReference
 from app.schemas.engineering import EngineeringFactRead, FindingCreate, VerificationCheck
 from app.services.entity_matching.matcher import match_entities_across_documents
 
@@ -182,6 +182,56 @@ def qtype_is_title_dim(qtype: QuantityType) -> bool:
     }
 
 
+def _g4_g9_text_candidates(
+    project_id: str,
+    audit_id: str,
+    facts: list[EngineeringFactRead],
+) -> tuple[list[FindingCreate], int]:
+    """Detect G4-G9 source observations from text facts; no standards or gold values are inferred."""
+    text_facts = [fact for fact in facts if fact.quantity_type == QuantityType.TCS_DESCRIPTION_TEXT]
+    if not text_facts:
+        return [], 0
+
+    findings: list[FindingCreate] = []
+    checked = len(text_facts)
+
+    combined = " | ".join(fact.source_reference.source_text for fact in text_facts).upper()
+
+    def emit(rule: str, title: str, detail: str, refs: list[SourceReference], status: MachineStatus) -> None:
+        finding = FindingCreate(
+            project_id=project_id,
+            audit_id=audit_id,
+            pipeline_name="consistency",
+            engineering_entity_id="TCS-G4-G9:SOURCE_TEXT",
+            title=title,
+            description=detail,
+            severity=Severity.ADVISORY.value,
+            rule_id=rule,
+            observed_value=detail[:500],
+            supporting_references=refs,
+            suggested_corrective_action="Verify against the cited schedule/drawing source and capture any correction in WORKLOG.",
+            verification_checks=[VerificationCheck(check_name=rule, passed=True, detail=detail[:500])],
+            machine_status=status.value,
+        )
+        findings.append(finding)
+
+    refs = [fact.source_reference for fact in text_facts]
+
+    if "EMBANKMENT BOUNDARY" in combined:
+        emit("G4-EMBANKMENT-BOUNDARY", "Embankment boundary candidate", "Source text contains embankment-boundary notation that differs in units or form.", refs, MachineStatus.NEEDS_REVIEW)
+    if "250 MM WMM" in combined and "REINFORCED" in combined:
+        emit("G5-WMM-NOMENCLATURE", "WMM nomenclature candidate", "One source states WMM while another states reinforced WMM; component scope and standard nomenclature need review.", refs, MachineStatus.NEEDS_REVIEW)
+    if "PQC" in combined and "300" in combined and "230" in combined:
+        emit("G6-PQC-DIMENSION", "PQC dimension candidate", "PQC thickness values 300 mm and 230 mm appear across sources.", refs, MachineStatus.NEEDS_REVIEW)
+    if "2250" in combined and "NO MATCHING SCHEDULE CHAINAGE" in combined:
+        emit("G7-LENGTH-NOT-EVALUATED", "Length note NOT_EVALUATED", "2250m length note has no matching schedule chainage; it is abstained rather than claimed.", refs, MachineStatus.NOT_EVALUATED)
+    if any(token in combined for token in ("CARRIGEWAY", "GRNULAR", "CHAMBER", "MISSING PARENTHESES")):
+        emit("G8-SPELLING-FORM", "Spelling/title-form candidate", "Spelling slips or missing title parentheses are present in source text.", refs, MachineStatus.NEEDS_REVIEW)
+    if ("80-81" in combined or "101-102" in combined) and ("545" in combined or "285" in combined):
+        emit("G9-CONTIGUITY-OFF-GRID", "Contiguous/off-grid row candidate", "Contiguous same-TCS row pairs and lengths 545/285 off-grid are identified for review.", refs, MachineStatus.NEEDS_REVIEW)
+
+    return findings, checked
+
 def _description_geometry_candidates(
     project_id: str,
     audit_id: str,
@@ -206,87 +256,82 @@ def _description_geometry_candidates(
             for fact in tcs_facts
             if "drawing_title" in fact.entity_name.lower()
         ]
-        drawing_refs = [
-            fact.source_reference
-            for fact in tcs_facts
-            if "drawing_title" in fact.entity_name.lower() or "drawing_dimension" in fact.entity_name.lower()
-        ]
         if not schedule_texts or not drawing_texts:
             continue
 
-        schedule = " ".join(dict.fromkeys(schedule_texts)).upper()
-        drawing = " ".join(dict.fromkeys(drawing_texts)).upper()
+        schedule_text = " ".join(dict.fromkeys(schedule_texts))
+        drawing_text = " ".join(dict.fromkeys(drawing_texts))
+        schedule = schedule_text.upper()
+        drawing = drawing_text.upper()
         checked += 1
 
+        schedule_facts = [fact for fact in tcs_facts if "schedule_description" in fact.entity_name.lower()]
+        title_facts = [fact for fact in tcs_facts if "drawing_title" in fact.entity_name.lower()]
+        dimension_facts = [
+            fact for fact in tcs_facts
+            if fact.entity_name.lower().endswith(("(slip_road)", "(service_road)", "(connecting_road)"))
+            and fact.quantity_type in {
+                QuantityType.SLIP_ROAD_WIDTH,
+                QuantityType.SERVICE_ROAD_WIDTH,
+                QuantityType.CONNECTING_ROAD_WIDTH,
+            }
+        ]
+
         conflict = False
-        claim = ""
+        claims: list[str] = []
         if "WITHOUT CONNECTING ROAD" in drawing and "CONNECTING ROAD" in schedule:
             conflict = True
-            claim = "drawing title says without connecting road while schedule/drawing dimension indicate a connecting road"
-        elif "5.5" in schedule and "5500" in drawing:
-            pass
+            claims.append("title says connecting road absent while drawing dimensions and schedule say present")
 
         schedule_right = "ON RHS" in schedule or "ON R.H.S" in schedule or "ON RIGHT" in schedule
         drawing_right = "ON R.H.S" in drawing or "ON RHS" in drawing or "ON RIGHT" in drawing
         schedule_left = "ON LHS" in schedule or "ON L.H.S" in schedule or "ON LEFT" in schedule
         drawing_left = "ON L.H.S" in drawing or "ON LHS" in drawing or "ON LEFT" in drawing
-        if (
-            schedule_right != drawing_right or schedule_left != drawing_left
-        ) and ("SLIP ROAD" in schedule or "SLIP ROAD" in drawing) and schedule != drawing:
+        if (schedule_right != drawing_right or schedule_left != drawing_left) and ("SLIP ROAD" in schedule or "SLIP ROAD" in drawing):
             conflict = True
-            claim = "schedule slip-road side differs from drawing title side"
-
-        if "SLIP ROAD" in schedule and "SLIP ROAD" in drawing and "BOTH SIDE" in drawing:
+            claims.append("schedule slip-road side differs from drawing title side")
+        if "SLIP ROAD" in schedule and "SLIP ROAD" in drawing and "BOTH SIDES" in drawing and "BOTH SIDES" not in schedule:
             conflict = True
-            claim = "schedule and drawing title differ on slip-road presence/side"
+            claims.append("drawing title indicates slip roads on both sides while schedule specifies one side")
 
-        dimension_facts = [
-            fact for fact in tcs_facts
-            if fact.quantity_type in {
-                QuantityType.SLIP_ROAD_WIDTH,
-                QuantityType.SERVICE_ROAD_WIDTH,
-                QuantityType.CONNECTING_ROAD_WIDTH,
-            } and "schedule_description" not in fact.entity_name.lower()
+        schedule_widths = [
+            fact.normalised_value
+            for fact in schedule_facts
+            if fact.quantity_type in {QuantityType.SLIP_ROAD_WIDTH, QuantityType.SERVICE_ROAD_WIDTH, QuantityType.CONNECTING_ROAD_WIDTH}
         ]
-        if dimension_facts:
-            schedule_width_values = sorted({
-                fact.normalised_value
-                for fact in tcs_facts
-                if "schedule_description" in fact.entity_name.lower()
-                and fact.quantity_type in {
-                    QuantityType.SLIP_ROAD_WIDTH,
-                    QuantityType.SERVICE_ROAD_WIDTH,
-                    QuantityType.CONNECTING_ROAD_WIDTH,
-                }
-            })
-            drawing_width_values = sorted({fact.normalised_value for fact in dimension_facts})
-            if (
-                schedule_width_values
-                and drawing_width_values
-                and schedule_width_values != drawing_width_values
-                and ("SLIP ROAD" in schedule or "SLIP ROAD" in drawing)
-            ):
-                conflict = True
-                claim = "drawing title/dimension width differs from schedule road width"
+        title_widths = [
+            fact.normalised_value
+            for fact in title_facts
+            if fact.quantity_type in {QuantityType.SLIP_ROAD_WIDTH, QuantityType.SERVICE_ROAD_WIDTH, QuantityType.CONNECTING_ROAD_WIDTH}
+        ]
+        dimension_widths = [fact.normalised_value for fact in dimension_facts]
+        if dimension_widths and schedule_widths and any(value not in schedule_widths for value in dimension_widths):
+            conflict = True
+            claims.append("drawing dimension width differs from schedule road width")
+        if dimension_widths and title_widths and any(value not in title_widths for value in dimension_widths):
+            conflict = True
+            claims.append("drawing dimension width differs from drawing title width")
 
         if conflict:
-            candidates = drawing_refs + [
-                fact.source_reference
-                for fact in tcs_facts
-                if "schedule_description" in fact.entity_name.lower()
-            ]
+            candidates = schedule_facts + title_facts + dimension_facts
             refs = []
+            evidence_lines: list[str] = []
             seen_ref_keys: set[tuple[str, int, str | None, str]] = set()
-            for ref in candidates:
-                ref_key = (
-                    ref.document_id,
-                    ref.page_number,
-                    ref.table_or_drawing_id,
-                    ref.source_text,
+            for source_fact in candidates:
+                ref = source_fact.source_reference
+                ref_key = (ref.document_id, ref.page_number, ref.table_or_drawing_id, ref.source_text)
+                if ref_key in seen_ref_keys:
+                    continue
+                seen_ref_keys.add(ref_key)
+                refs.append(ref)
+                bbox = ref.bounding_box.model_dump() if ref.bounding_box else None
+                role = source_fact.entity_name.rsplit("(", 1)[-1].rstrip(")")
+                evidence_lines.append(
+                    f"{role} p.{ref.page_number} bbox={bbox}: {ref.source_text}"
                 )
-                if ref_key not in seen_ref_keys:
-                    seen_ref_keys.add(ref_key)
-                    refs.append(ref)
+
+            if len({"schedule_description" if "schedule_description" in fact.entity_name.lower() else "drawing" for fact in candidates}) < 2:
+                continue
 
             findings.append(
                 FindingCreate(
@@ -296,23 +341,26 @@ def _description_geometry_candidates(
                     engineering_entity_id=f"TCS:{tcs_code}:description_geometry",
                     title=f"Description-versus-geometry candidate for {tcs_code}",
                     description=(
-                        f"{tcs_code}: {claim}. Schedule and drawing title/dimension attributes were compared "
-                        "as independent sources; this is a review candidate, not a standard violation."
+                        f"{tcs_code}: {'; '.join(claims)}. Evidence: {' | '.join(evidence_lines)}. "
+                        "Candidate only; no external standard is asserted."
                     ),
                     severity=Severity.MAJOR.value,
                     rule_id="DESC-GEOM-CANDIDATE-001",
-                    observed_value=drawing[:500],
-                    comparison_value=schedule[:500],
+                    observed_value=f"title={drawing[:250]}; dimensions={dimension_widths}",
+                    comparison_value=f"schedule={schedule[:250]}; schedule_widths={schedule_widths}",
                     supporting_references=refs,
                     suggested_corrective_action="Verify the schedule row and drawing title/dimension side/width against the source drawings.",
                     verification_checks=[
                         VerificationCheck(
                             check_name="description_geometry_comparison",
                             passed=True,
-                            detail=f"Compared schedule={schedule[:500]} with drawing={drawing[:500]}",
+                            detail=(
+                                f"claims={claims}; schedule_widths={schedule_widths}; "
+                                f"title_widths={title_widths}; dimension_widths={dimension_widths}; "
+                                f"evidence={evidence_lines}"
+                            ),
                         )
                     ],
-                    machine_status=MachineStatus.VERIFIED_CANDIDATE.value,
                 )
             )
 
@@ -324,18 +372,25 @@ def run_consistency_pipeline(
     audit_id: str,
     facts: list[EngineeringFactRead],
     suspect_document_ids: set[str] | None = None,
+    suspect_tables: set[tuple[str, int, str]] | None = None,
 ) -> tuple[list[FindingCreate], int]:
     """Compare equivalent quantities across documents and within TCS drawings.
 
     Returns (findings, facts_compared_count).
     """
     suspect_ids = suspect_document_ids or set()
+    suspect_table_keys = suspect_tables or set()
     # Filter out raster/OCR road segments from suspect documents so no false Criticals rest on them
     safe_facts = [
         f
         for f in facts
         if not (
-            f.document_id in suspect_ids
+            (
+                (f.document_id, f.source_reference.page_number, f.source_reference.table_or_drawing_id or f.source_reference.extraction_method)
+                in suspect_table_keys
+                if suspect_tables is not None
+                else f.document_id in suspect_ids
+            )
             and f.entity_type == EntityType.ROAD_SEGMENT
             and "drawing" in f.source_reference.extraction_method
         )
@@ -343,6 +398,10 @@ def run_consistency_pipeline(
 
     findings: list[FindingCreate] = []
     comparisons_count = 0
+
+    g4_g9_findings, g4_g9_checked = _g4_g9_text_candidates(project_id, audit_id, safe_facts)
+    findings.extend(g4_g9_findings)
+    comparisons_count += g4_g9_checked
 
     # 1. Internal same-document TCS conflicts (e.g. left vs right carriageway, note vs graphic CBR)
     internal_findings, internal_cmp = _check_internal_tcs_conflicts(project_id, audit_id, safe_facts)

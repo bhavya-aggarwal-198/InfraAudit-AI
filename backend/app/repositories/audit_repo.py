@@ -271,6 +271,7 @@ def run_project_audit(
                     "pipelines_requested": graph_pipelines,
                     "facts": facts,
                     "suspect_document_ids": trust_report.suspect_document_ids,
+                    "suspect_tables": trust_report.suspect_tables,
                     "use_llm": False,
                     "max_reflection_cycles": 2,
                 },
@@ -365,8 +366,15 @@ def run_project_audit(
         for f in deduped_findings:
             # Task 4: Severity gate — Critical/Major allowed only when source tables passed Trust Gate
             # and a deterministic proof object (passing verification_checks) is attached.
-            ref_doc_ids = {r.document_id for r in f.supporting_references}
-            sources_trusted = not bool(ref_doc_ids & trust_report.suspect_document_ids)
+            sources_trusted = not any(
+                (
+                    ref.document_id,
+                    ref.page_number,
+                    ref.table_or_drawing_id or ref.extraction_method,
+                )
+                in trust_report.suspect_tables
+                for ref in f.supporting_references
+            )
             has_proof = bool(f.verification_checks) and any(c.passed for c in f.verification_checks)
             if f.severity in {Severity.CRITICAL.value, Severity.MAJOR.value} and not (
                 sources_trusted and has_proof

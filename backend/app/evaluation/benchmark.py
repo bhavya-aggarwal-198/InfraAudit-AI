@@ -131,14 +131,12 @@ def run_benchmark_suite() -> dict[str, Any]:
         if len(fin_ok) == 0: tn += 1
         else: fp += 1
 
-        # S9: Completeness rule is NOT_APPLICABLE until a documented project checklist exists.
+        # S9: Completeness is NOT_APPLICABLE until a checklist is documented.
         comp_out, comp_checked = run_completeness_pipeline("bench", "a_9", [
             _fact("d1", "sched.pdf", 1, "e1", "Bridge B2", "B-02", "Proposed Ch. 8+000", QuantityType.CARRIAGEWAY_WIDTH, "12", "m")
         ])
-        if len(comp_out) == 0 and comp_checked == 0:
-            tn += 1
-        else:
-            fp += 1
+        if len(comp_out) == 0 and comp_checked == 0: tn += 1
+        else: fp += 1
 
         # S10: Missing standard -> abstention (NOT_EVALUATED)
         hits = HybridStandardsRetriever().search("nonexistent nuclear shield spec")

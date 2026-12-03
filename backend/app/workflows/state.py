@@ -13,6 +13,7 @@ class AuditGraphState(TypedDict, total=False):
     pipelines_skipped: list[str]
     facts: list[EngineeringFactRead]
     suspect_document_ids: set[str]
+    suspect_tables: set[tuple[str, int, str]]
     candidate_findings: list[FindingCreate]
     verified_findings: list[FindingCreate]
     rejected_findings: list[dict[str, Any]]

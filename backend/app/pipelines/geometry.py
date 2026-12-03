@@ -18,6 +18,7 @@ def run_geometry_pipeline(
     audit_id: str,
     facts: list[EngineeringFactRead],
     suspect_document_ids: set[str] | None = None,
+    suspect_tables: set[tuple[str, int, str]] | None = None,
 ) -> tuple[list[FindingCreate], int]:
     """Validate geometric relationships and chainage interval arithmetic.
 
@@ -33,7 +34,12 @@ def run_geometry_pipeline(
     suspect_ids = suspect_document_ids or set()
     for f in facts:
         if (
-            f.document_id in suspect_ids
+            (
+                (f.document_id, f.source_reference.page_number, f.source_reference.table_or_drawing_id or f.source_reference.extraction_method)
+                in (suspect_tables or set())
+                if suspect_tables is not None
+                else f.document_id in suspect_ids
+            )
             and f.entity_type == EntityType.ROAD_SEGMENT
             and "drawing" in f.source_reference.extraction_method
         ):

@@ -20,6 +20,12 @@ class SourceTrustStatus:
     table_total_ok: bool | None
     status: str  # VERIFIED | EXTRACTION_SUSPECT
     reason: str | None = None
+    rotation_applied: int | None = None
+    crop_path: str | None = None
+    ocr_reading: str | None = None
+    vision_reading: str | None = None
+    agreement: bool | None = None
+    invariant_results: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -48,7 +54,7 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
                 f.quantity_type
             ] = f
 
-    table_stats: dict[tuple[str, int, str], list[tuple[bool, Decimal, str, str]]] = {}
+    table_stats: dict[tuple[str, int, str], list[tuple[bool, Decimal, str, str, int, str | None]]] = {}
     table_structure: dict[tuple[str, int, str], str | None] = {}
     for (doc_id, page_num, tbl, _), qmap in by_seg.items():
         if (
@@ -63,7 +69,14 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
             method = l_fact.source_reference.extraction_method
             ok = abs((e_val - s_val) - l_val) <= Decimal(1)
             table_stats.setdefault((doc_id, page_num, tbl), []).append(
-                (ok, l_val, method, l_fact.source_reference.source_text)
+                (
+                    ok,
+                    l_val,
+                    method,
+                    l_fact.source_reference.source_text,
+                    l_fact.source_reference.bounding_box.rotation if l_fact.source_reference.bounding_box else 0,
+                    l_fact.source_reference.bounding_box.model_dump_json() if l_fact.source_reference.bounding_box else None,
+                )
             )
             table_structure[(doc_id, page_num, tbl)] = l_fact.structure_code
 
@@ -88,7 +101,7 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
 
         stated_total: Decimal | None = None
         for key in member_keys:
-            for _, _, _, src_txt in table_stats[key]:
+            for _, _, _, src_txt, _, _ in table_stats[key]:
                 tm = _TOTAL_LEN_RE.search(src_txt)
                 if tm:
                     stated_total = Decimal(tm.group(1))
@@ -107,7 +120,6 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
         total = len(rows)
         valid = sum(1 for r in rows if r[0])
         method = rows[0][2]
-        row_sum = sum((r[1] for r in rows), Decimal(0))
         table_total_ok: bool | None = None
         union_result = union_totals.get((doc_id, page_num, tbl))
         if union_result is not None:
@@ -116,13 +128,67 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
 
         row_ratio_bad = "drawing" in method and total >= 2 and (valid / total) < 0.8
         total_bad = table_total_ok is False or (doc_id, page_num, tbl) in failed_union_tables
+        source_texts = [row[3] for row in rows]
+        ocr_reading = "\n".join(text for text in source_texts if "OCR_TABLE:" in text)
+        vision_reading = "\n".join(text for text in source_texts if "VLM_EXTRACTED:" in text)
+        vision_error = "\n".join(text for text in source_texts if "VLM_READ_ERROR:" in text)
+        agreement: bool | None = None
+        if ocr_reading and vision_reading:
+            ocr_rows = set(
+                re.findall(
+                    r"(\d{1,4}\+\d{3})\s*\|\s*(\d{1,4}\+\d{3})\s*\|\s*(\d{1,5})",
+                    ocr_reading,
+                )
+            )
+            vision_rows = set(
+                re.findall(
+                    r'["\']from["\']\s*:\s*["\'](\d{1,4}\+\d{3})["\'].*?'
+                    r'["\']to["\']\s*:\s*["\'](\d{1,4}\+\d{3})["\'].*?'
+                    r'["\']length_m["\']\s*:\s*(\d{1,5})',
+                    vision_reading,
+                    re.IGNORECASE,
+                )
+            )
+            agreement = bool(ocr_rows) and ocr_rows == vision_rows
+        elif "rapidocr_drawing_full_page" in method:
+            agreement = False if vision_error or not vision_reading else None
+        invariant_results = [
+            f"row arithmetic: {valid}/{total} rows pass end-start==length; tolerance=1m",
+        ]
+        if union_result is not None:
+            invariant_results.append(
+                f"TCS union total: rows={union_result[0]} printed={union_result[1]} pass={table_total_ok}"
+            )
+        else:
+            invariant_results.append("TCS union total: NOT_EVALUATED (no printed total attached to this crop)")
+        if agreement is not None:
+            invariant_results.append(f"OCR/VLM agreement: {agreement}")
+        elif not vision_reading:
+            invariant_results.append(f"Vision reading: not available ({vision_error or 'model not run'})")
+        rotation_applied = rows[0][4]
+        crop_path = None
+        if "full_page" in method:
+            crop_path = f"page_{page_num}_full_page"
+        elif tbl:
+            crop_path = tbl
+        table_ocr = ocr_reading or "\n".join(source_texts)
+        table_vision = vision_reading or vision_error or "not run for this table"
+        vision_bad = "rapidocr_drawing_full_page" in method and agreement is not True
+        total_bad = total_bad or vision_bad
 
         if row_ratio_bad or total_bad:
             reasons = []
             if row_ratio_bad:
                 reasons.append(f"{valid}/{total} rows passed end-start==length")
             if total_bad:
-                reasons.append(f"sum(rows)={row_sum} != stated table total")
+                if table_total_ok is False:
+                    reasons.append(f"TCS union rows={union_result[0]} != printed total={union_result[1]}")
+                elif vision_bad:
+                    reasons.append("full-page OCR/VLM agreement failed")
+                else:
+                    reasons.append("TCS union invariant failed")
+            if agreement is False:
+                reasons.append("OCR and vision model row readings disagree or could not be reconciled")
             reason_str = "; ".join(reasons)
             report.sources.append(
                 SourceTrustStatus(
@@ -134,6 +200,12 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
                     table_total_ok=table_total_ok,
                     status="EXTRACTION_SUSPECT",
                     reason=reason_str,
+                    rotation_applied=rotation_applied,
+                    crop_path=crop_path,
+                    ocr_reading=table_ocr,
+                    vision_reading=table_vision,
+                    agreement=agreement,
+                    invariant_results=invariant_results,
                 )
             )
             report.suspect_document_ids.add(doc_id)
@@ -148,6 +220,12 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
                     valid_rows=valid,
                     table_total_ok=table_total_ok,
                     status="VERIFIED",
+                    rotation_applied=rotation_applied,
+                    crop_path=crop_path,
+                    ocr_reading=table_ocr,
+                    vision_reading=table_vision,
+                    agreement=agreement,
+                    invariant_results=invariant_results,
                 )
             )
 

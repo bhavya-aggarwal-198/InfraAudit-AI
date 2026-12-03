@@ -28,3 +28,5 @@
 
 | 2026-12-03 12:32 | Added split-union guard, component taxonomy, 570→750 mutation, and 8B/13A merged-candidate synthetic coverage | `pytest -q && ruff check app tests` | 41/41 backend tests passed; Ruff passed; candidate and component scopes proven in synthetic tests. | Reprocess/restart/re-audit original files and collect per-table/finding proof. |
 | 2026-12-03 14:55 | Fixed rotated pavement callout ownership using the cross-section axis | `pytest -q` | 35/35 tests passed; rotated synthetic coordinates assign 250 mm WMM to main carriageway and 180 mm WMM to connecting road. | Merge five TCS title/dimension/schedule candidates and complete extraction report. |
+
+| 2026-12-03 15:35 | Completed G4-G9 synthetic coverage, MAD peer rationale, and stale completeness benchmark updates | `pytest -q && ruff check app tests` | Full suite and lint pass before original re-audit; 1450/1460/1480 remain below threshold while 1610/1860/1970 require mod_z > 3.5. | Commit, reprocess private PDFs, rerun original audit, print final proof. |

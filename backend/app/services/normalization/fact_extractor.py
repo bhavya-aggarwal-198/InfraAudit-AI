@@ -260,6 +260,22 @@ def _extract_schedule_segments(
                         )
                     # Extract TCS-level description attributes from schedule row (G1-G3)
                     if tcs_code and desc:
+                        facts.append(
+                            EngineeringFactCreate(
+                                project_id=project_id,
+                                document_id=document_id,
+                                entity_id=f"tcs_{tcs_code}_schedule_description",
+                                entity_type=EntityType.TCS,
+                                entity_name=f"{tcs_code} (schedule_description)",
+                                structure_code=tcs_code,
+                                quantity_type=QuantityType.TCS_DESCRIPTION_TEXT,
+                                original_value=desc,
+                                original_unit="text",
+                                normalised_value=Decimal(0),
+                                normalised_unit="text",
+                                source_reference=ref,
+                            )
+                        )
                         facts.extend(
                             _extract_description_attributes(
                                 project_id=project_id,
@@ -421,6 +437,9 @@ def _extract_tcs_drawing_facts(
 
     for pblocks in by_page.values():
         page_text = "\n".join(b.text for b in pblocks)
+        has_full_page_location_table = any(
+            b.table_or_drawing_id == "full_page_location_table" for b in pblocks
+        )
         # Skip tabular alignment schedules (which list multiple TCS codes per page, not CAD cross-sections)
         if (
             ("FROM" in page_text.upper() and "TO" in page_text.upper())
@@ -455,6 +474,22 @@ def _extract_tcs_drawing_facts(
             # 0. Title-line structured attributes on drawing sheet
             norm_txt_up = " ".join(txt.split()).upper()
             if any(kw in norm_txt_up for kw in ("CONNECTING ROAD", "SLIP ROAD", "SERVICE ROAD")):
+                facts.append(
+                    EngineeringFactCreate(
+                        project_id=project_id,
+                        document_id=document_id,
+                        entity_id=f"tcs_{tcs_code}_drawing_title",
+                        entity_type=EntityType.TCS,
+                        entity_name=f"{tcs_code} (drawing_title)",
+                        structure_code=tcs_code,
+                        quantity_type=QuantityType.TCS_DESCRIPTION_TEXT,
+                        original_value=txt,
+                        original_unit="text",
+                        normalised_value=Decimal(0),
+                        normalised_unit="text",
+                        source_reference=ref,
+                    )
+                )
                 facts.extend(
                     _extract_description_attributes(
                         project_id=project_id,
@@ -512,15 +547,15 @@ def _extract_tcs_drawing_facts(
                     "CARRIAGEWAY" in nearby_ctx or "CARRIGEWAY" in nearby_ctx
                 ):
                     inferred_qtype = QuantityType.CARRIAGEWAY_WIDTH
-                elif val_num in {Decimal(5500), Decimal(7500), Decimal(10000)} and "CONNECTING ROAD" in nearby_ctx:
+                elif "CONNECTING ROAD" in nearby_ctx:
                     inferred_qtype = QuantityType.CONNECTING_ROAD_WIDTH
-                elif val_num in {Decimal(5500), Decimal(7500), Decimal(10000)} and "SLIP ROAD" in nearby_ctx:
+                elif "SLIP ROAD" in nearby_ctx:
                     inferred_qtype = QuantityType.SLIP_ROAD_WIDTH
-                elif val_num in {Decimal(5500), Decimal(7500), Decimal(10000)} and "SERVICE ROAD" in nearby_ctx:
+                elif "SERVICE ROAD" in nearby_ctx:
                     inferred_qtype = QuantityType.SERVICE_ROAD_WIDTH
-                elif val_num == Decimal(1500) and "PAVED" in nearby_ctx:
+                elif "PAVED" in nearby_ctx:
                     inferred_qtype = QuantityType.PAVED_SHOULDER_WIDTH
-                elif val_num == Decimal(1610) and "MEDIAN" in nearby_ctx:
+                elif "MEDIAN" in nearby_ctx:
                     inferred_qtype = QuantityType.MEDIAN_WIDTH
 
                 if inferred_qtype is not None:
@@ -560,7 +595,14 @@ def _extract_tcs_drawing_facts(
                         )
 
             # 3. Drawing OCR_TABLE chainage location entries (all rows in crop)
-            if block.block_type == "drawing_crop" and "OCR_TABLE:" in txt:
+            if (
+                block.block_type == "drawing_crop"
+                and "OCR_TABLE:" in txt
+                and not (
+                    has_full_page_location_table
+                    and (block.table_or_drawing_id or "").startswith("crop_")
+                )
+            ):
                 ocr_part = txt.split("OCR_TABLE:", 1)[1].split("OVERLAY_TEXT:", 1)[0]
                 for pair_m in re.finditer(
                     r"(\d{2,4}\+\d{3})\s*\|\s*(\d{2,4}\+\d{3})\s*\|\s*(\d{1,5})\b",

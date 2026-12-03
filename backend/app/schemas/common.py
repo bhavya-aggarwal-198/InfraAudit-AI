@@ -67,6 +67,7 @@ class QuantityType(StrEnum):
     SEGMENT_START_M = "segment_start_m"
     SEGMENT_END_M = "segment_end_m"
     SEGMENT_LENGTH = "segment_length"
+    TCS_DESCRIPTION_TEXT = "tcs_description_text"
     CULVERT_SPAN = "culvert_span"
 
 

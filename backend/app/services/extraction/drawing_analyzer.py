@@ -1,5 +1,6 @@
 """Selective engineering drawing rendering, cropping, RapidOCR, and VLM analysis."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,131 @@ from app.schemas.engineering import ExtractedBlock
 from app.services.llm.model_registry import call_vision_model_json
 
 _RAPIDOCR_ENGINE: Any = None
+_CHAINAGE_TOKEN_RE = re.compile(r"^\d{1,4}\+\d{3}(?:\.\d+)?$")
+_INTEGER_TOKEN_RE = re.compile(r"^\d{1,5}$")
+
+
+def format_location_table_rows(
+    boxes: list[Any],
+    texts: list[str],
+    row_tolerance_px: float = 14.0,
+) -> str:
+    """Reassemble positioned OCR tokens into From | To | Length rows."""
+    positioned: list[tuple[float, float, str]] = []
+    for box, text in zip(boxes, texts, strict=False):
+        value = " ".join(str(text).split()).strip(" |")
+        if not value:
+            continue
+        points = box.tolist() if hasattr(box, "tolist") else box
+        xs = [float(point[0]) for point in points]
+        ys = [float(point[1]) for point in points]
+        positioned.append(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, value))
+
+    positioned.sort(key=lambda item: (item[1], item[0]))
+    row_groups: list[list[tuple[float, float, str]]] = []
+    for token in positioned:
+        if not row_groups:
+            row_groups.append([token])
+            continue
+        row_center = sum(item[1] for item in row_groups[-1]) / len(row_groups[-1])
+        if abs(token[1] - row_center) <= row_tolerance_px:
+            row_groups[-1].append(token)
+        else:
+            row_groups.append([token])
+
+    extracted: list[str] = []
+    seen: set[tuple[str, str, str]] = set()
+    for group in row_groups:
+        cells = sorted(group, key=lambda item: item[0])
+        chain_indices = [i for i, cell in enumerate(cells) if _CHAINAGE_TOKEN_RE.fullmatch(cell[2])]
+        for chain_pos, start_index in enumerate(chain_indices[:-1]):
+            end_index = chain_indices[chain_pos + 1]
+            start = cells[start_index][2]
+            end_x, end = cells[end_index][0], cells[end_index][2]
+            next_start_x = cells[chain_indices[chain_pos + 2]][0] if chain_pos + 2 < len(chain_indices) else float("inf")
+            length_candidates = [
+                cell for cell in cells[end_index + 1 :]
+                if end_x < cell[0] < next_start_x and _INTEGER_TOKEN_RE.fullmatch(cell[2])
+            ]
+            if not length_candidates:
+                continue
+            length = min(length_candidates, key=lambda cell: cell[0])[2]
+            key = (start, end, length)
+            if key not in seen:
+                seen.add(key)
+                extracted.append(" | ".join(key))
+    return "\n".join(extracted)
+
+
+def extract_full_page_location_table_block(
+    page: pymupdf.Page,
+    sha256_hash: str,
+    page_number: int,
+    printed_label: str | None,
+    dpi: int = 350,
+) -> ExtractedBlock | None:
+    """Use a higher-resolution full-page OCR re-read when an embedded crop clips a location table."""
+    pix = page.get_pixmap(dpi=dpi, alpha=False)
+    image_bytes = pix.tobytes("png")
+    result = _get_rapidocr()(image_bytes)
+    texts = list(result.txts) if result is not None and result.txts is not None else []
+    boxes = list(result.boxes) if result is not None and result.boxes is not None else []
+    rows = format_location_table_rows(boxes, texts)
+    if not rows:
+        return None
+
+    total_label = next((i for i, text in enumerate(texts) if "TOTAL LENGTH" in str(text).upper()), None)
+    if total_label is not None:
+        total_box = boxes[total_label].tolist() if hasattr(boxes[total_label], "tolist") else boxes[total_label]
+        total_x = max(float(point[0]) for point in total_box)
+        total_y = sum(float(point[1]) for point in total_box) / len(total_box)
+        possible_totals: list[tuple[float, str]] = []
+        for box, text in zip(boxes, texts, strict=False):
+            value = str(text).strip()
+            if not _INTEGER_TOKEN_RE.fullmatch(value):
+                continue
+            points = box.tolist() if hasattr(box, "tolist") else box
+            xs = [float(point[0]) for point in points]
+            ys = [float(point[1]) for point in points]
+            center_y = (min(ys) + max(ys)) / 2
+            if min(xs) > total_x and abs(center_y - total_y) <= 35:
+                possible_totals.append((min(xs), value))
+        if possible_totals:
+            rows += f"\nTOTAL LENGTH: {min(possible_totals)[1]}"
+
+    vision_text = ""
+    vision_rows, _, vision_error = call_vision_model_json(
+        base_url="http://127.0.0.1:11434",
+        image_bytes=image_bytes,
+        prompt=(
+            "Read the location table rows visible in this drawing page. Return JSON with "
+            "rows as objects containing from, to, and length_m, plus total_length_m if visible. "
+            "Do not infer missing digits."
+        ),
+    )
+    if vision_rows is not None:
+        vision_text = f"\nVLM_EXTRACTED: {vision_rows}"
+    elif vision_error:
+        vision_text = f"\nVLM_READ_ERROR: {vision_error}"
+
+    rect = page.rect
+    return ExtractedBlock(
+        text=f"OCR_TABLE: {rows}{vision_text}",
+        page_number=page_number,
+        printed_page_label=printed_label,
+        bounding_box=BoundingBox(
+            x0=0,
+            y0=0,
+            x1=round(float(rect.width), 2),
+            y1=round(float(rect.height), 2),
+            page_width=round(float(rect.width), 2),
+            page_height=round(float(rect.height), 2),
+            rotation=int(page.rotation or 0),
+        ),
+        block_type="drawing_crop",
+        table_or_drawing_id="full_page_location_table",
+        extraction_method=f"rapidocr_drawing_full_page_{dpi}dpi",
+    )
 
 
 def _get_rapidocr() -> Any:
