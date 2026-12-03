@@ -19,3 +19,5 @@
 | 2026-12-03 11:42 | Fixed flyover name extraction to preserve full description text (T5) | `pytest -q tests/unit/test_proof_carrying_gates.py` | 9/9 passed; synthetic full flyover description is retained and no raw entity ID appears as name. | Continue T2/T3/T6-T10 proof gates. |
 
 | 2026-12-03 11:56 | Added generic description-versus-geometry candidate detector for T6 (G1-G3) | `pytest -q tests/unit/test_proof_carrying_gates.py` | 9/9 passed; detector is evidence-linked and emits candidates only from schedule/drawing title/dimension attribute conflicts. T10 remains BLOCKED because no T10 requirements were provided. | Run final consolidated gate. |
+
+| 2026-12-03 12:01 | Flattened nested slip-road side condition to resolve final Ruff SIM102 lint error | `ruff check app tests && pytest -q` | Ruff passed; backend suite 33/33 passed. | Run absolute final consolidated gate. |

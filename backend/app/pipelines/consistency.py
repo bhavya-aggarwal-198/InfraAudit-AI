@@ -230,10 +230,11 @@ def _description_geometry_candidates(
         drawing_right = "ON R.H.S" in drawing or "ON RHS" in drawing or "ON RIGHT" in drawing
         schedule_left = "ON LHS" in schedule or "ON L.H.S" in schedule or "ON LEFT" in schedule
         drawing_left = "ON L.H.S" in drawing or "ON LHS" in drawing or "ON LEFT" in drawing
-        if schedule_right != drawing_right or schedule_left != drawing_left:
-            if ("SLIP ROAD" in schedule or "SLIP ROAD" in drawing) and schedule != drawing:
-                conflict = True
-                claim = "schedule slip-road side differs from drawing title side"
+        if (
+            schedule_right != drawing_right or schedule_left != drawing_left
+        ) and ("SLIP ROAD" in schedule or "SLIP ROAD" in drawing) and schedule != drawing:
+            conflict = True
+            claim = "schedule slip-road side differs from drawing title side"
 
         if "SLIP ROAD" in schedule and "SLIP ROAD" in drawing and "BOTH SIDE" in drawing:
             conflict = True
