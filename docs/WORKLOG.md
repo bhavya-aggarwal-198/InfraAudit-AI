@@ -23,3 +23,5 @@
 | 2026-12-03 12:01 | Flattened nested slip-road side condition to resolve final Ruff SIM102 lint error | `ruff check app tests && pytest -q` | Ruff passed; backend suite 33/33 passed. | Run absolute final consolidated gate. |
 
 | 2026-12-03 12:08 | Fixed description-candidate audit 500 by deduplicating source references and final consistency findings | `pytest -q && ruff check app tests` | Backend 34/34 passed; Ruff passed; exact synthetic duplicate-candidate test passed. | Restart final server and rerun original audit. |
+
+| 2026-12-03 12:20 | Removed undocumented completeness Major rule and updated benchmark/tests to NOT_APPLICABLE | `pytest -q && ruff check app tests` | 38/38 tests passed; Ruff passed; no schedule fields 7/83 may emit COMP-STRUCT findings. | Continue split-table union, merged TCS candidates, G4-G9, outliers, and re-audit. |

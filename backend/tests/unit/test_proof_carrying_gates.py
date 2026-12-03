@@ -429,3 +429,56 @@ def test_tcs_component_scope_uses_source_section_not_generic_side_name() -> None
     findings, _ = run_consistency_pipeline("p1", "a1", facts)
     assert findings == []
 
+
+def test_completeness_pipeline_is_not_applicable_without_documented_rule() -> None:
+    fact = _seg_fact("doc_sched", "s1", "1000", "1500", "500")[0]
+    fact.entity_type = EntityType.FLYOVER
+    fact.entity_name = "Two-Lane Flyover synthetic description"
+    from app.pipelines.completeness import run_completeness_pipeline
+
+    findings, checked = run_completeness_pipeline("p1", "a1", [fact])
+    assert findings == []
+    assert checked == 0
+
+
+def test_component_taxonomy_keeps_all_pavement_components_separate() -> None:
+    def scoped_fact(eid: str, component: str, val: str) -> EngineeringFactRead:
+        ref = SourceReference(
+            document_id="d_taxonomy",
+            original_filename="synthetic_drawing.pdf",
+            page_number=16,
+            section=f"TCS-SYN ({component} / LEFT)",
+            source_text=f"{val} mm WMM",
+            extraction_method="synthetic_drawing",
+            table_or_drawing_id="TCS-SYN",
+        )
+        return EngineeringFactRead(
+            id=f"f_{eid}", project_id="p1", document_id="d_taxonomy",
+            entity_id=eid, entity_type=EntityType.TCS, entity_name=f"TCS-SYN ({component})",
+            structure_code="TCS-SYN", quantity_type=QuantityType.WMM_THICKNESS,
+            original_value=val, original_unit="mm", normalised_value=Decimal(val),
+            normalised_unit="mm", source_reference=ref,
+        )
+
+    facts = [
+        scoped_fact("main", "main_carriageway", "250"),
+        scoped_fact("service", "service_road", "180"),
+        scoped_fact("slip", "slip_road", "250"),
+        scoped_fact("connecting", "connecting_road", "180"),
+    ]
+    findings, _ = run_consistency_pipeline("p1", "a1", facts)
+    assert findings == []
+
+
+def test_trusted_length_mutation_570_to_750_has_page_provenance() -> None:
+    schedule_facts = _seg_fact("doc_schedule", "seg_mutation", "1000", "1570", "570", method="pymupdf_schedule")
+    drawing_facts = _seg_fact("doc_drawing", "seg_mutation", "1000", "1750", "750", method="rapidocr_drawing_crop")
+    schedule_facts[0].entity_name = "Segment 570-to-750 mutation (TCS-SYN)"
+    drawing_facts[0].entity_name = "Segment 570-to-750 mutation (TCS-SYN)"
+
+    findings, _ = run_consistency_pipeline("p1", "a1", schedule_facts + drawing_facts)
+    assert any(f.rule_id == "CONS-SEGMENT_LENGTH-001" for f in findings)
+    mutation = next(f for f in findings if f.rule_id == "CONS-SEGMENT_LENGTH-001")
+    assert mutation.supporting_references
+    assert all(ref.page_number >= 1 for ref in mutation.supporting_references)
+

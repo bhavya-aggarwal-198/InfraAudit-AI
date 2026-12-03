@@ -61,10 +61,8 @@ def test_geometry_pipeline_flags_carriageway_wider_than_deck() -> None:
 def test_completeness_pipeline_flags_missing_chainage_and_length() -> None:
     facts = [_fact("b1", QuantityType.CARRIAGEWAY_WIDTH, "12.0")]
     findings, checked = run_completeness_pipeline("p1", "a1", facts)
-    assert checked == 1
-    assert len(findings) == 1
-    assert "chainage_location" in findings[0].observed_value
-    assert "overall_bridge_length" in findings[0].observed_value
+    assert checked == 0
+    assert findings == []
 
 
 def test_anomaly_pipeline_flags_statistical_outlier() -> None:
@@ -152,14 +150,8 @@ def test_completeness_prints_full_entity_name_and_documented_required_fields() -
 
     findings, checked = run_completeness_pipeline("p1", "a1", [fact])
 
-    assert checked == 1
-    assert len(findings) == 1
-    assert findings[0].title == "Missing required schedule fields for 2-LANE FLYOVER WITH 7.5 M SLIP ROAD ON RHS"
-    assert "Schedule row 7" in findings[0].description
-    assert findings[0].comparison_value is not None
-    assert "chainage_location" in findings[0].comparison_value
-    assert "overall_bridge_length" in findings[0].comparison_value
-    assert "ent_" not in findings[0].title
+    assert checked == 0
+    assert findings == []
 
 
 def test_anomaly_pipeline_exposes_mad_method_and_threshold() -> None:
@@ -176,3 +168,10 @@ def test_anomaly_pipeline_exposes_mad_method_and_threshold() -> None:
     assert checked == 5
     assert all("MAD" in check.detail for finding in findings for check in finding.verification_checks)
     assert all("threshold=3.5" in check.detail for finding in findings for check in finding.verification_checks)
+
+
+def test_completeness_pipeline_is_not_applicable_without_documented_rule() -> None:
+    facts = [_fact("b1", QuantityType.CARRIAGEWAY_WIDTH, "12.0")]
+    findings, checked = run_completeness_pipeline("p1", "a1", facts)
+    assert checked == 0
+    assert findings == []
