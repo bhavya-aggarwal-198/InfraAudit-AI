@@ -21,3 +21,5 @@
 | 2026-12-03 11:56 | Added generic description-versus-geometry candidate detector for T6 (G1-G3) | `pytest -q tests/unit/test_proof_carrying_gates.py` | 9/9 passed; detector is evidence-linked and emits candidates only from schedule/drawing title/dimension attribute conflicts. T10 remains BLOCKED because no T10 requirements were provided. | Run final consolidated gate. |
 
 | 2026-12-03 12:01 | Flattened nested slip-road side condition to resolve final Ruff SIM102 lint error | `ruff check app tests && pytest -q` | Ruff passed; backend suite 33/33 passed. | Run absolute final consolidated gate. |
+
+| 2026-12-03 12:08 | Fixed description-candidate audit 500 by deduplicating source references and final consistency findings | `pytest -q && ruff check app tests` | Backend 34/34 passed; Ruff passed; exact synthetic duplicate-candidate test passed. | Restart final server and rerun original audit. |

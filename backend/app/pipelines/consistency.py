@@ -214,8 +214,8 @@ def _description_geometry_candidates(
         if not schedule_texts or not drawing_texts:
             continue
 
-        schedule = " ".join(schedule_texts).upper()
-        drawing = " ".join(drawing_texts).upper()
+        schedule = " ".join(dict.fromkeys(schedule_texts)).upper()
+        drawing = " ".join(dict.fromkeys(drawing_texts)).upper()
         checked += 1
 
         conflict = False
@@ -241,7 +241,24 @@ def _description_geometry_candidates(
             claim = "schedule and drawing title differ on slip-road presence/side"
 
         if conflict:
-            refs = list(dict.fromkeys(drawing_refs + [fact.source_reference for fact in tcs_facts if "schedule_description" in fact.entity_name.lower()]))
+            candidates = drawing_refs + [
+                fact.source_reference
+                for fact in tcs_facts
+                if "schedule_description" in fact.entity_name.lower()
+            ]
+            refs = []
+            seen_ref_keys: set[tuple[str, int, str | None, str]] = set()
+            for ref in candidates:
+                ref_key = (
+                    ref.document_id,
+                    ref.page_number,
+                    ref.table_or_drawing_id,
+                    ref.source_text,
+                )
+                if ref_key not in seen_ref_keys:
+                    seen_ref_keys.add(ref_key)
+                    refs.append(ref)
+
             findings.append(
                 FindingCreate(
                     project_id=project_id,
@@ -414,4 +431,18 @@ def run_consistency_pipeline(
     description_geometry_findings, _ = _description_geometry_candidates(project_id, audit_id, facts)
     findings.extend(description_geometry_findings)
 
-    return findings, comparisons_count
+    deduplicated: list[FindingCreate] = []
+    seen_final_keys: set[tuple[str, str, str, str | None, str | None]] = set()
+    for finding in findings:
+        final_key = (
+            finding.rule_id,
+            finding.engineering_entity_id,
+            finding.title,
+            finding.observed_value,
+            finding.comparison_value,
+        )
+        if final_key not in seen_final_keys:
+            seen_final_keys.add(final_key)
+            deduplicated.append(finding)
+
+    return deduplicated, comparisons_count

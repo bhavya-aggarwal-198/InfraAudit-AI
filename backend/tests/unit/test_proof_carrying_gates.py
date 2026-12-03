@@ -343,6 +343,34 @@ def test_split_table_union_corrupted_row_marks_all_tables_suspect() -> None:
     assert findings == []
 
 
+def test_description_geometry_candidate_deduplicates_references() -> None:
+    def attr_fact(eid: str, entity_name: str, source_text: str, page_number: int, quantity_type: QuantityType) -> EngineeringFactRead:
+        ref = SourceReference(
+            document_id="d_desc",
+            original_filename="synthetic.pdf",
+            page_number=page_number,
+            source_text=source_text,
+            extraction_method="synthetic",
+            table_or_drawing_id="TCS-SYN",
+        )
+        return EngineeringFactRead(
+            id=f"f_{eid}", project_id="p1", document_id="d_desc", entity_id=eid,
+            entity_type=EntityType.TCS, entity_name=entity_name, structure_code="TCS-SYN",
+            quantity_type=quantity_type, original_value="1", original_unit="count",
+            normalised_value=Decimal(1), normalised_unit="count", source_reference=ref,
+        )
+
+    facts = [
+        attr_fact("s1", "TCS-SYN (schedule_description)", "WITH CONNECTING ROAD", 1, QuantityType.CONNECTING_ROAD_PRESENT),
+        attr_fact("d1", "TCS-SYN (drawing_title)", "WITHOUT CONNECTING ROAD", 2, QuantityType.CONNECTING_ROAD_PRESENT),
+        attr_fact("d2", "TCS-SYN (drawing_title)", "WITHOUT CONNECTING ROAD", 2, QuantityType.CONNECTING_ROAD_PRESENT),
+    ]
+    findings, _ = run_consistency_pipeline("p1", "a1", facts)
+    candidate = [finding for finding in findings if finding.rule_id == "DESC-GEOM-CANDIDATE-001"]
+    assert len(candidate) == 1
+    assert len(candidate[0].supporting_references) == 2
+
+
 def test_flyover_name_is_full_text_not_truncated_or_raw_id() -> None:
     from app.services.normalization.fact_extractor import extract_facts_from_blocks
 
