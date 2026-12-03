@@ -302,7 +302,7 @@ def run_project_audit(
             total_compared += fin_checked
             executed.append("financial")
 
-        # Emit Advisory notice for any EXTRACTION_SUSPECT source from Trust Gate
+        # Emit per-table Advisory notice for any EXTRACTION_SUSPECT source from Trust Gate
         for src in trust_report.sources:
             if src.status == "EXTRACTION_SUSPECT":
                 doc_obj = doc_map.get(src.document_id)
@@ -312,21 +312,22 @@ def run_project_audit(
                         project_id=project_id,
                         audit_id=audit.id,
                         pipeline_name="trust_gate",
-                        engineering_entity_id=f"DOC:{fname}",
-                        title=f"Extraction uncertain for {fname} ({src.table_or_source})",
+                        engineering_entity_id=f"TABLE:{fname}:p{src.page_number}:{src.table_or_source}",
+                        title=f"Extraction uncertain for {fname} p.{src.page_number} ({src.table_or_source})",
                         description=(
-                            f"Trust Gate flagged {fname} ({src.table_or_source}) as EXTRACTION_SUSPECT: "
-                            f"{src.reason} Critical/Major findings from this table were suppressed."
+                            f"Trust Gate flagged {fname} p.{src.page_number} ({src.table_or_source}) as "
+                            f"EXTRACTION_SUSPECT: {src.reason}. Critical/Major findings from this table were suppressed."
                         ),
                         severity=Severity.ADVISORY.value,
                         rule_id="TRUST-GATE-001",
                         observed_value=f"{src.valid_rows}/{src.total_rows} valid rows",
-                        expected_value=">= 80% row checksum validity",
+                        expected_value=">= 80% row checksum validity and sum(rows)==total",
                         supporting_references=[
                             SourceReference(
                                 document_id=src.document_id,
                                 original_filename=fname,
-                                page_number=1,
+                                page_number=src.page_number,
+                                table_or_drawing_id=src.table_or_source,
                                 source_text=src.reason or "Trust Gate failed",
                                 extraction_method=src.table_or_source,
                             )

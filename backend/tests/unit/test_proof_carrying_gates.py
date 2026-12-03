@@ -180,3 +180,97 @@ def test_repeated_audit_produces_identical_ids_and_no_duplicates(tmp_path: Path)
                 assert item["machine_status"] == MachineStatus.VERIFIED_CANDIDATE.value
                 assert len(item["verification_checks"]) >= 1
     dispose_db()
+
+
+def test_g1_g2_g3_description_vs_geometry_candidates() -> None:
+    """Task 6: Parse TCS- 9 (B), TCS-13 (B), TCS-8 (C) title/dimension/schedule contradictions."""
+    blocks = [
+        # G1: TCS- 9 (B) title says WITHOUT CONNECTING  ROAD, but drawing has 5500 CONNECTING ROAD
+        ExtractedBlock(
+            text="TCS- 9 (B)",
+            page_number=14,
+            bounding_box=BoundingBox(x0=299, y0=582, x1=307, y1=621, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="HEIGHT RE WALL WITHOUT CONNECTING  ROAD",
+            page_number=14,
+            bounding_box=BoundingBox(x0=228, y0=772, x1=243, y1=1128, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="CONNECTING ROAD",
+            page_number=14,
+            bounding_box=BoundingBox(x0=485, y0=879, x1=491, y1=940, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="5500",
+            page_number=14,
+            bounding_box=BoundingBox(x0=493, y0=909, x1=499, y1=921, page_width=1191, page_height=842, rotation=270),
+        ),
+        # G2: TCS-13 (B) title says 7.5 M. SLIP ROAD, drawing shows 5500 SLIP ROAD
+        ExtractedBlock(
+            text="TCS-13 (B)",
+            page_number=20,
+            bounding_box=BoundingBox(x0=294, y0=561, x1=306, y1=614, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="2-LANE FLYOVER WITH 7.5 M. SLIP ROAD ON R.H.S & 2",
+            page_number=20,
+            bounding_box=BoundingBox(x0=246, y0=775, x1=262, y1=1138, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="SLIP ROAD",
+            page_number=20,
+            bounding_box=BoundingBox(x0=500, y0=358, x1=506, y1=389, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="5500",
+            page_number=20,
+            bounding_box=BoundingBox(x0=506, y0=363, x1=517, y1=383, page_width=1191, page_height=842, rotation=270),
+        ),
+        # G3: TCS-8 (C) drawing has 10000 SERVICE ROAD vs 7500 SERVICE ROAD
+        ExtractedBlock(
+            text="TCS-8 (C)",
+            page_number=12,
+            bounding_box=BoundingBox(x0=299, y0=724, x1=306, y1=757, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="SERVICE ROAD",
+            page_number=12,
+            bounding_box=BoundingBox(x0=612, y0=142, x1=617, y1=184, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="10000",
+            page_number=12,
+            bounding_box=BoundingBox(x0=619, y0=157, x1=624, y1=171, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="SERVICE ROAD",
+            page_number=12,
+            bounding_box=BoundingBox(x0=613, y0=999, x1=618, y1=1041, page_width=1191, page_height=842, rotation=270),
+        ),
+        ExtractedBlock(
+            text="7500",
+            page_number=12,
+            bounding_box=BoundingBox(x0=619, y0=1010, x1=625, y1=1022, page_width=1191, page_height=842, rotation=270),
+        ),
+    ]
+    facts = extract_facts_from_blocks("p1", "d1", "draw.pdf", blocks)
+    fact_reads = [EngineeringFactRead(id=f"g_{i}", **f.model_dump()) for i, f in enumerate(facts)]
+    findings, _ = run_consistency_pipeline("p1", "a1", fact_reads)
+    titles = " | ".join(f.title for f in findings)
+    assert "TCS-9B" in titles
+    assert "TCS-13B" in titles
+    assert "TCS-8C" in titles
+
+
+def test_per_table_trust_gate_identifies_page_and_table() -> None:
+    """Task 1 & 2: Trust Gate reports per-(document, page, table) status rather than only document-level."""
+    facts = (
+        _seg_fact("doc1", "s1", "1000", "1500", "5")
+        + _seg_fact("doc1", "s2", "1500", "2000", "5")
+    )
+    trust = evaluate_trust_gate(facts)
+    assert len(trust.sources) == 1
+    assert trust.sources[0].page_number == 2
+    assert trust.sources[0].status == "EXTRACTION_SUSPECT"
+

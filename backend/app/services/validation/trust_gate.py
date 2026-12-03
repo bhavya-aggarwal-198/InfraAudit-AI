@@ -1,18 +1,23 @@
-"""Trust Gate: verifies extraction invariants before allowing Critical/Major findings."""
+"""Per-table Trust Gate: verifies extraction invariants before allowing Critical/Major findings."""
 
+import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 
 from app.schemas.common import EntityType, QuantityType
 from app.schemas.engineering import EngineeringFactRead
 
+_TOTAL_LEN_RE = re.compile(r"TOTAL(?:\s+LENGTH)?\s*[:=\-]?\s*(\d{3,6})\b", re.IGNORECASE)
+
 
 @dataclass
 class SourceTrustStatus:
     document_id: str
+    page_number: int
     table_or_source: str
     total_rows: int
     valid_rows: int
+    table_total_ok: bool | None
     status: str  # VERIFIED | EXTRACTION_SUSPECT
     reason: str | None = None
 
@@ -21,27 +26,30 @@ class SourceTrustStatus:
 class TrustGateReport:
     sources: list[SourceTrustStatus] = field(default_factory=list)
     suspect_document_ids: set[str] = field(default_factory=set)
+    suspect_tables: set[tuple[str, int, str]] = field(default_factory=set)
 
     @property
     def has_suspect_sources(self) -> bool:
-        return len(self.suspect_document_ids) > 0
+        return len(self.suspect_tables) > 0
 
 
 def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
-    """Check extraction checksums per (document_id, extraction_method) before auditing.
+    """Check extraction checksums per (document_id, page_number, table_or_drawing_id).
 
-    For road-segment tables, verifies `end_m - start_m == segment_length`.
-    If > 20% of extracted rows in a raster/OCR table fail arithmetic checksums (e.g. clipped
-    digits), the source is marked EXTRACTION_SUSPECT so no false-positive Critical/Major
-    findings can rest on it.
+    Verifies:
+    1. Row invariant: end_m - start_m == segment_length
+    2. Table total invariant (when TOTAL LENGTH is present): sum(row_lengths) == stated_total
     """
-    by_seg: dict[tuple[str, str], dict[QuantityType, EngineeringFactRead]] = {}
+    by_seg: dict[tuple[str, int, str, str], dict[QuantityType, EngineeringFactRead]] = {}
     for f in facts:
         if f.entity_type == EntityType.ROAD_SEGMENT:
-            by_seg.setdefault((f.document_id, f.entity_id), {})[f.quantity_type] = f
+            tbl = f.source_reference.table_or_drawing_id or f.source_reference.extraction_method
+            by_seg.setdefault((f.document_id, f.source_reference.page_number, tbl, f.entity_id), {})[
+                f.quantity_type
+            ] = f
 
-    doc_stats: dict[tuple[str, str], list[bool]] = {}
-    for (doc_id, _), qmap in by_seg.items():
+    table_stats: dict[tuple[str, int, str], list[tuple[bool, Decimal, str, str]]] = {}
+    for (doc_id, page_num, tbl, _), qmap in by_seg.items():
         if (
             QuantityType.SEGMENT_START_M in qmap
             and QuantityType.SEGMENT_END_M in qmap
@@ -49,35 +57,63 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
         ):
             s_val = qmap[QuantityType.SEGMENT_START_M].normalised_value
             e_val = qmap[QuantityType.SEGMENT_END_M].normalised_value
-            l_val = qmap[QuantityType.SEGMENT_LENGTH].normalised_value
-            method = qmap[QuantityType.SEGMENT_LENGTH].source_reference.extraction_method
+            l_fact = qmap[QuantityType.SEGMENT_LENGTH]
+            l_val = l_fact.normalised_value
+            method = l_fact.source_reference.extraction_method
             ok = abs((e_val - s_val) - l_val) <= Decimal(1)
-            doc_stats.setdefault((doc_id, method), []).append(ok)
+            table_stats.setdefault((doc_id, page_num, tbl), []).append(
+                (ok, l_val, method, l_fact.source_reference.source_text)
+            )
 
     report = TrustGateReport()
-    for (doc_id, method), checks in doc_stats.items():
-        total = len(checks)
-        valid = sum(1 for c in checks if c)
-        # Raster/OCR tables with >=2 rows and >20% arithmetic failures indicate clipped/misread OCR
-        if "drawing" in method and total >= 2 and (valid / total) < 0.8:
+    for (doc_id, page_num, tbl), rows in table_stats.items():
+        total = len(rows)
+        valid = sum(1 for r in rows if r[0])
+        method = rows[0][2]
+        row_sum = sum((r[1] for r in rows), Decimal(0))
+
+        # Check optional stated TOTAL LENGTH in source_text
+        table_total_ok: bool | None = None
+        for _, _, _, src_txt in rows:
+            tm = _TOTAL_LEN_RE.search(src_txt)
+            if tm:
+                stated_total = Decimal(tm.group(1))
+                table_total_ok = abs(row_sum - stated_total) <= Decimal(1)
+                break
+
+        row_ratio_bad = "drawing" in method and total >= 2 and (valid / total) < 0.8
+        total_bad = table_total_ok is False
+
+        if row_ratio_bad or total_bad:
+            reasons = []
+            if row_ratio_bad:
+                reasons.append(f"{valid}/{total} rows passed end-start==length")
+            if total_bad:
+                reasons.append(f"sum(rows)={row_sum} != stated table total")
+            reason_str = "; ".join(reasons)
             report.sources.append(
                 SourceTrustStatus(
                     document_id=doc_id,
-                    table_or_source=method,
+                    page_number=page_num,
+                    table_or_source=tbl,
                     total_rows=total,
                     valid_rows=valid,
+                    table_total_ok=table_total_ok,
                     status="EXTRACTION_SUSPECT",
-                    reason=f"Only {valid}/{total} OCR table rows passed end - start == length checksum.",
+                    reason=reason_str,
                 )
             )
             report.suspect_document_ids.add(doc_id)
+            report.suspect_tables.add((doc_id, page_num, tbl))
         else:
             report.sources.append(
                 SourceTrustStatus(
                     document_id=doc_id,
-                    table_or_source=method,
+                    page_number=page_num,
+                    table_or_source=tbl,
                     total_rows=total,
                     valid_rows=valid,
+                    table_total_ok=table_total_ok,
                     status="VERIFIED",
                 )
             )

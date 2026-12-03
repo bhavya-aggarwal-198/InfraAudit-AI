@@ -11,11 +11,12 @@ from app.services.normalization.chainage import parse_chainage
 from app.services.normalization.units import normalise_quantity
 
 _STRUCTURE_CODE_RE = re.compile(r"\b([A-Z]{2,5}[-_/]?\d{1,4})\b")
-_TCS_CODE_RE = re.compile(r"\b(TCS-\d+(?:\([A-Z]\)|[A-Z])?)\b", re.IGNORECASE)
+_TCS_CODE_RE = re.compile(r"\bTCS-\s*(\d+)(?:\s*\(([A-Z])\)|([A-Z]))?(?!\w)", re.IGNORECASE)
 
 
-def _norm_tcs_code(raw: str) -> str:
-    return re.sub(r"[()]", "", raw).upper()
+def _norm_tcs_match(m: re.Match[str]) -> str:
+    suffix = (m.group(2) or m.group(3) or "").upper()
+    return f"TCS-{m.group(1)}{suffix}"
 _CHAINAGE_TOKEN_RE = re.compile(r"^\d{1,4}\+\d{3}(?:\.\d+)?$")
 _NUMBER_TOKEN_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
@@ -211,7 +212,7 @@ def _extract_schedule_segments(
                 tcs_code: str | None = None
                 desc: str | None = None
                 if i + 3 < n and _TCS_CODE_RE.search(blocks[i + 3].text):
-                    tcs_code = _norm_tcs_code(_TCS_CODE_RE.search(blocks[i + 3].text).group(1))  # type: ignore[union-attr]
+                    tcs_code = _norm_tcs_match(_TCS_CODE_RE.search(blocks[i + 3].text))  # type: ignore[arg-type]
                 if i + 4 < n and not _NUMBER_TOKEN_RE.match(blocks[i + 4].text.strip()):
                     desc = blocks[i + 4].text.strip()
 
@@ -280,7 +281,8 @@ def _extract_description_attributes(
 ) -> list[EngineeringFactCreate]:
     """Parse title / schedule description attributes (connecting/slip/service road presence & widths)."""
     out: list[EngineeringFactCreate] = []
-    upper = text.upper()
+    clean_text = " ".join(text.split())
+    upper = clean_text.upper()
     eid = f"tcs_{tcs_code}_{source_kind}"
     ename = f"{tcs_code} ({source_kind})"
 
@@ -320,11 +322,11 @@ def _extract_description_attributes(
         )
 
     for pat, qtype in (
-        (re.compile(r"(\d+(?:\.\d+)?)\s*m\s+connecting\s+road", re.IGNORECASE), QuantityType.CONNECTING_ROAD_WIDTH),
-        (re.compile(r"(\d+(?:\.\d+)?)\s*m\s+slip\s+road", re.IGNORECASE), QuantityType.SLIP_ROAD_WIDTH),
-        (re.compile(r"(\d+(?:\.\d+)?)\s*m\s+service\s+road", re.IGNORECASE), QuantityType.SERVICE_ROAD_WIDTH),
+        (re.compile(r"(\d+(?:\.\d+)?)\s*m\.?\s+connecting\s+road", re.IGNORECASE), QuantityType.CONNECTING_ROAD_WIDTH),
+        (re.compile(r"(\d+(?:\.\d+)?)\s*m\.?\s+slip\s+road", re.IGNORECASE), QuantityType.SLIP_ROAD_WIDTH),
+        (re.compile(r"(\d+(?:\.\d+)?)\s*m\.?\s+service\s+road", re.IGNORECASE), QuantityType.SERVICE_ROAD_WIDTH),
     ):
-        m = pat.search(text)
+        m = pat.search(clean_text)
         if m:
             norm_val, norm_unit = normalise_quantity(m.group(1), "m", qtype)
             out.append(
@@ -415,7 +417,7 @@ def _extract_tcs_drawing_facts(
         tcs_match = _TCS_CODE_RE.search(page_text)
         if not tcs_match:
             continue
-        tcs_code = _norm_tcs_code(tcs_match.group(1))
+        tcs_code = _norm_tcs_match(tcs_match)
         # Distinguish multiple cross-sections on same page (left half vs right half) when bbox exists
         for idx, block in enumerate(pblocks):
             txt = block.text.strip()
@@ -438,7 +440,8 @@ def _extract_tcs_drawing_facts(
             )
 
             # 0. Title-line structured attributes on drawing sheet
-            if any(kw in txt.upper() for kw in ("CONNECTING ROAD", "SLIP ROAD", "SERVICE ROAD")):
+            norm_txt_up = " ".join(txt.split()).upper()
+            if any(kw in norm_txt_up for kw in ("CONNECTING ROAD", "SLIP ROAD", "SERVICE ROAD")):
                 facts.extend(
                     _extract_description_attributes(
                         project_id=project_id,
