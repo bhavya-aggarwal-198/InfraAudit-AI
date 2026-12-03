@@ -49,6 +49,7 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
             ] = f
 
     table_stats: dict[tuple[str, int, str], list[tuple[bool, Decimal, str, str]]] = {}
+    table_structure: dict[tuple[str, int, str], str | None] = {}
     for (doc_id, page_num, tbl, _), qmap in by_seg.items():
         if (
             QuantityType.SEGMENT_START_M in qmap
@@ -64,6 +65,42 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
             table_stats.setdefault((doc_id, page_num, tbl), []).append(
                 (ok, l_val, method, l_fact.source_reference.source_text)
             )
+            table_structure[(doc_id, page_num, tbl)] = l_fact.structure_code
+
+    union_totals: dict[tuple[str, int, str], tuple[Decimal, Decimal]] = {}
+    failed_union_tables: set[tuple[str, int, str]] = set()
+    for table_key, rows in table_stats.items():
+        doc_id, page_num, tbl = table_key
+        code = table_structure.get(table_key)
+        member_keys = [table_key]
+        union_row_sum = sum((r[1] for r in rows), Decimal(0))
+
+        if code:
+            member_keys = [
+                key
+                for key, member_code in table_structure.items()
+                if key[0] == doc_id and key[1] == page_num and member_code == code
+            ]
+            union_row_sum = sum(
+                (sum((r[1] for r in table_stats[key]), Decimal(0)) for key in member_keys),
+                Decimal(0),
+            )
+
+        stated_total: Decimal | None = None
+        for key in member_keys:
+            for _, _, _, src_txt in table_stats[key]:
+                tm = _TOTAL_LEN_RE.search(src_txt)
+                if tm:
+                    stated_total = Decimal(tm.group(1))
+                    break
+            if stated_total is not None:
+                break
+
+        if stated_total is not None:
+            union_ok = abs(union_row_sum - stated_total) <= Decimal(1)
+            union_totals[table_key] = (union_row_sum, stated_total)
+            if not union_ok:
+                failed_union_tables.update(member_keys)
 
     report = TrustGateReport()
     for (doc_id, page_num, tbl), rows in table_stats.items():
@@ -71,18 +108,14 @@ def evaluate_trust_gate(facts: list[EngineeringFactRead]) -> TrustGateReport:
         valid = sum(1 for r in rows if r[0])
         method = rows[0][2]
         row_sum = sum((r[1] for r in rows), Decimal(0))
-
-        # Check optional stated TOTAL LENGTH in source_text
         table_total_ok: bool | None = None
-        for _, _, _, src_txt in rows:
-            tm = _TOTAL_LEN_RE.search(src_txt)
-            if tm:
-                stated_total = Decimal(tm.group(1))
-                table_total_ok = abs(row_sum - stated_total) <= Decimal(1)
-                break
+        union_result = union_totals.get((doc_id, page_num, tbl))
+        if union_result is not None:
+            union_row_sum, stated_total = union_result
+            table_total_ok = abs(union_row_sum - stated_total) <= Decimal(1)
 
         row_ratio_bad = "drawing" in method and total >= 2 and (valid / total) < 0.8
-        total_bad = table_total_ok is False
+        total_bad = table_total_ok is False or (doc_id, page_num, tbl) in failed_union_tables
 
         if row_ratio_bad or total_bad:
             reasons = []

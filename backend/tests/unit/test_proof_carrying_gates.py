@@ -82,6 +82,43 @@ def _seg_fact(
     ]
 
 
+def _split_table_fact(doc_id: str, eid: str, table_id: str, start_m: str, end_m: str, length_m: str, extra_source_text: str = "") -> list[EngineeringFactRead]:
+    ref = SourceReference(
+        document_id=doc_id,
+        original_filename="synthetic_drawing.pdf",
+        page_number=2,
+        source_text=f"{start_m} | {end_m} | {length_m} {extra_source_text}",
+        extraction_method="rapidocr_drawing_crop",
+        table_or_drawing_id=table_id,
+    )
+    ch = parse_chainage("156+500")
+    facts: list[EngineeringFactRead] = []
+    for qtype, val in (
+        (QuantityType.SEGMENT_START_M, start_m),
+        (QuantityType.SEGMENT_END_M, end_m),
+        (QuantityType.SEGMENT_LENGTH, length_m),
+    ):
+        facts.append(
+            EngineeringFactRead(
+                id=f"f_{doc_id}_{eid}_{qtype.value}",
+                project_id="p1",
+                document_id=doc_id,
+                entity_id=eid,
+                entity_type=EntityType.ROAD_SEGMENT,
+                entity_name=f"Segment {eid}",
+                structure_code="SYN-TCS",
+                chainage=ch,
+                quantity_type=qtype,
+                original_value=val,
+                original_unit="m",
+                normalised_value=Decimal(val),
+                normalised_unit="m",
+                source_reference=ref,
+            )
+        )
+    return facts
+
+
 def test_corrupted_table_emits_zero_findings_and_uncertain_notice(tmp_path: Path) -> None:
     """Task 2: A deliberately corrupted raster table must be marked EXTRACTION_SUSPECT and emit zero findings."""
     facts = (
@@ -273,4 +310,35 @@ def test_per_table_trust_gate_identifies_page_and_table() -> None:
     assert len(trust.sources) == 1
     assert trust.sources[0].page_number == 2
     assert trust.sources[0].status == "EXTRACTION_SUSPECT"
+
+
+def test_split_table_union_printed_total_passes_three_tables() -> None:
+    """A printed TCS union total must be checked across all split-table crops."""
+    facts: list[EngineeringFactRead] = []
+    for table_id, segments in (
+        ("crop_1", [("1000", "1780", "780")]),
+        ("crop_2", [("1780", "2790", "1010")]),
+        ("crop_3", [("2790", "5000", "2210")]),
+    ):
+        for idx, (start_m, end_m, length_m) in enumerate(segments):
+            extra = "TOTAL LENGTH: 4000" if table_id == "crop_1" else ""
+            facts.extend(_split_table_fact("doc_split", f"r_{table_id}_{idx}", table_id, start_m, end_m, length_m, extra))
+
+    trust = evaluate_trust_gate(facts)
+    assert all(source.status == "VERIFIED" for source in trust.sources)
+    assert not trust.suspect_tables
+
+
+def test_split_table_union_corrupted_row_marks_all_tables_suspect() -> None:
+    """A corrupted split-table union must fail and suppress findings from every member table."""
+    facts = (
+        _split_table_fact("doc_bad_split", "r1", "crop_1", "1000", "1780", "780", "TOTAL LENGTH: 4000")
+        + _split_table_fact("doc_bad_split", "r2", "crop_2", "1780", "2790", "1010")
+        + _split_table_fact("doc_bad_split", "r3", "crop_3", "2790", "5000", "5")
+    )
+
+    trust = evaluate_trust_gate(facts)
+    assert trust.suspect_tables
+    findings, _ = run_consistency_pipeline("p1", "a1", facts, suspect_document_ids=trust.suspect_document_ids)
+    assert findings == []
 
