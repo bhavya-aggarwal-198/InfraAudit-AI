@@ -5,6 +5,7 @@ import type {
   Finding,
   ModelHealth,
   Project,
+  ReplayCheckResponse,
 } from "../types/api";
 
 const API_BASE = "/api/v1";
@@ -62,6 +63,11 @@ export const api = {
       body: JSON.stringify({ pipelines, allow_concurrent: true }),
     }),
   listFindings: (auditId: string) => request<Finding[]>(`/audits/${auditId}/findings`),
+  listProjectFindings: (projectId: string) => request<Finding[]>(`/projects/${projectId}/findings`),
+  replayFinding: (findingId: string) =>
+    request<ReplayCheckResponse>(`/findings/${findingId}/replay`, {
+      method: "POST",
+    }),
   reviewFinding: (
     findingId: string,
     payload: { human_review_status: string; human_review_notes?: string; reviewed_by: string }

@@ -109,6 +109,8 @@ class FindingRead(BaseModel):
     extraction_uncertainty: str
     reflection_outcome: str | None = None
     machine_status: str
+    revision_status: str = "NEW"
+    proof: dict = Field(default_factory=dict)
     human_review_status: HumanReviewStatus
     human_review_notes: str | None = None
     reviewed_by: str | None = None
@@ -121,6 +123,14 @@ class FindingReviewUpdate(BaseModel):
     human_review_status: HumanReviewStatus
     human_review_notes: str | None = None
     reviewed_by: str = Field(min_length=1, max_length=128)
+
+
+class ReplayCheckResponse(BaseModel):
+    finding_id: str
+    replay_status: str  # VERIFIED | INVALIDATED_HASH_CHANGED | MISSING_SOURCE
+    recomputed_difference: str | None = None
+    stored_proof: dict = Field(default_factory=dict)
+    detail: str
 
 
 class HealthResponse(BaseModel):

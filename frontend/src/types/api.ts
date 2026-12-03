@@ -71,9 +71,19 @@ export interface Finding {
   verification_checks: VerificationCheck[];
   reflection_outcome?: string | null;
   machine_status: string;
+  revision_status: "NEW" | "PERSISTENT" | "RESOLVED" | "CANNOT_REASSESS";
+  proof?: Record<string, unknown>;
   human_review_status: "PENDING" | "APPROVED" | "REJECTED" | "CORRECTED" | "ESCALATED";
   human_review_notes?: string | null;
   reviewed_by?: string | null;
+}
+
+export interface ReplayCheckResponse {
+  finding_id: string;
+  replay_status: "VERIFIED" | "INVALIDATED_HASH_CHANGED" | "MISSING_SOURCE";
+  recomputed_difference?: string | null;
+  stored_proof: Record<string, unknown>;
+  detail: string;
 }
 
 export interface AuditRun {

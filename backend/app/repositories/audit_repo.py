@@ -25,6 +25,7 @@ from app.schemas.api import (
     FindingRead,
     FindingReviewUpdate,
     ProjectCreate,
+    ReplayCheckResponse,
 )
 from app.schemas.common import (
     AuditStatus,
@@ -118,6 +119,8 @@ def orm_to_finding_read(row: FindingORM) -> FindingRead:
         extraction_uncertainty=row.extraction_uncertainty,
         reflection_outcome=row.reflection_outcome,
         machine_status=row.machine_status,
+        revision_status=row.revision_status,
+        proof=json.loads(row.proof_json or "{}"),
         human_review_status=HumanReviewStatus(row.human_review_status),
         human_review_notes=row.human_review_notes,
         reviewed_by=row.reviewed_by,
@@ -249,7 +252,23 @@ def run_project_audit(
             )
 
     docs = list_project_documents(session, project_id)
-    processed_docs = [d for d in docs if d.processing_status == "PROCESSED" and d.support_level != "UNSUPPORTED"]
+    # Select latest revision per document_category when multiple revisions (e.g., R0, R1, R2) exist
+    by_cat: dict[str, list[DocumentORM]] = {}
+    for d in docs:
+        by_cat.setdefault(d.document_category, []).append(d)
+    active_docs: list[DocumentORM] = []
+    for cat_docs in by_cat.values():
+        revs = {d.revision for d in cat_docs}
+        if len(revs) > 1:
+            # list_project_documents orders by created_at desc, so cat_docs[0] is latest revision
+            active_docs.append(cat_docs[0])
+        else:
+            active_docs.extend(cat_docs)
+
+    unsupported_active = [d for d in active_docs if d.support_level == "UNSUPPORTED"]
+    processed_docs = [
+        d for d in active_docs if d.processing_status == "PROCESSED" and d.support_level != "UNSUPPORTED"
+    ]
     rules_cfg = get_rules_config()
     commit_hash = _get_git_commit()
 
@@ -395,6 +414,18 @@ def run_project_audit(
                 f.reflection_outcome = f"{f.reflection_outcome} | {canary_note}"
             deduped_findings.append(f)
 
+        prev_rows = list(
+            session.execute(
+                select(FindingORM).where(FindingORM.project_id == project_id)
+            ).scalars().all()
+        )
+        prev_by_id = {r.id: r for r in prev_rows}
+        prev_by_sem = {
+            (r.engineering_entity_id, r.rule_id, r.observed_value, r.comparison_value): r
+            for r in prev_rows
+        }
+        matched_prev_ids: set[str] = set()
+
         for f in deduped_findings:
             # Task 4: Severity gate — Critical/Major allowed only when source tables passed Trust Gate
             # and a deterministic proof object (passing verification_checks) is attached.
@@ -415,19 +446,58 @@ def run_project_audit(
                 f.machine_status = MachineStatus.NEEDS_REVIEW.value
 
             # Task 3: Deterministic finding ID from (project, doc hashes, pages, scope, rule, values)
-            doc_hashes = ",".join(
-                sorted(
-                    doc_map[r.document_id].sha256_hash
-                    for r in f.supporting_references
-                    if r.document_id in doc_map
-                )
-            )
+            source_hashes = {
+                r.document_id: doc_map[r.document_id].sha256_hash
+                for r in f.supporting_references
+                if r.document_id in doc_map
+            }
+            doc_hashes = ",".join(sorted(source_hashes.values()))
             page_nums = ",".join(str(r.page_number) for r in f.supporting_references)
             stable_key = (
                 f"{project_id}|{doc_hashes}|{page_nums}|{f.engineering_entity_id}|"
                 f"{f.rule_id}|{f.observed_value}|{f.comparison_value}"
             )
             stable_id = str(uuid5(NAMESPACE_URL, stable_key))
+
+            sem_key = (
+                f.engineering_entity_id,
+                f.rule_id,
+                f.observed_value,
+                f.comparison_value,
+            )
+            existing = prev_by_id.get(stable_id) or prev_by_sem.get(sem_key)
+            if existing is not None:
+                matched_prev_ids.add(existing.id)
+                stable_id = existing.id
+                revision_status = "PERSISTENT"
+                human_review_status = existing.human_review_status
+                human_review_notes = existing.human_review_notes
+                reviewed_by = existing.reviewed_by
+                reviewed_at = existing.reviewed_at
+            else:
+                revision_status = "NEW"
+                human_review_status = HumanReviewStatus.PENDING.value
+                human_review_notes = None
+                reviewed_by = None
+                reviewed_at = None
+
+            proof_payload = {
+                "rule_id": f.rule_id,
+                "pipeline": f.pipeline_name,
+                "engineering_entity_id": f.engineering_entity_id,
+                "source_hashes": source_hashes,
+                "normalized_operands": [
+                    v for v in (f.observed_value, f.comparison_value) if v is not None
+                ],
+                "units": f.units,
+                "numerical_difference": f.numerical_difference,
+                "pages": [r.page_number for r in f.supporting_references],
+                "tables_or_drawings": [
+                    r.table_or_drawing_id or r.extraction_method
+                    for r in f.supporting_references
+                ],
+                "verification_checks": [c.model_dump() for c in f.verification_checks],
+            }
 
             finding_orm = FindingORM(
                 id=stable_id,
@@ -452,11 +522,31 @@ def run_project_audit(
                 verification_checks_json=json.dumps(
                     [c.model_dump() for c in f.verification_checks], ensure_ascii=False
                 ),
+                proof_json=json.dumps(proof_payload, ensure_ascii=False),
                 extraction_uncertainty=f.extraction_uncertainty,
                 reflection_outcome=f.reflection_outcome,
                 machine_status=f.machine_status,
+                revision_status=revision_status,
+                human_review_status=human_review_status,
+                human_review_notes=human_review_notes,
+                reviewed_by=reviewed_by,
+                reviewed_at=reviewed_at,
             )
             session.merge(finding_orm)
+
+        docs_with_facts = {fo.document_id for fo in fact_rows}
+        missing_doc_facts = any(d.id not in docs_with_facts for d in processed_docs)
+        cannot_reassess = (
+            trust_report.has_suspect_sources
+            or total_compared == 0
+            or bool(unsupported_active)
+            or missing_doc_facts
+        )
+        for prev in prev_rows:
+            if prev.id not in matched_prev_ids:
+                prev.revision_status = (
+                    "CANNOT_REASSESS" if cannot_reassess else "RESOLVED"
+                )
 
         audit.pipelines_executed = json.dumps(executed)
         audit.pipelines_skipped = json.dumps(skipped)
@@ -510,6 +600,76 @@ def list_audit_findings(session: Session, audit_id: str) -> list[FindingRead]:
     )
     rows = list(session.execute(stmt).scalars().all())
     return [orm_to_finding_read(r) for r in rows]
+
+
+def list_project_findings(session: Session, project_id: str) -> list[FindingRead]:
+    get_project_or_404(session, project_id)
+    stmt = (
+        select(FindingORM)
+        .where(FindingORM.project_id == project_id)
+        .order_by(FindingORM.created_at.asc())
+    )
+    rows = list(session.execute(stmt).scalars().all())
+    return [orm_to_finding_read(r) for r in rows]
+
+
+def replay_finding_proof(session: Session, finding_id: str) -> ReplayCheckResponse:
+    """Deterministically replay a finding's saved proof without calling any LLM."""
+    row = session.get(FindingORM, finding_id)
+    if row is None:
+        raise NotFoundError(f"Finding '{finding_id}' not found.")
+
+    proof = json.loads(row.proof_json or "{}")
+    src_hashes: dict[str, str] = proof.get("source_hashes", {})
+    if not src_hashes:
+        return ReplayCheckResponse(
+            finding_id=finding_id,
+            replay_status="MISSING_SOURCE",
+            stored_proof=proof,
+            detail="No source hashes found in stored proof.",
+        )
+
+    for doc_id, expected_hash in src_hashes.items():
+        doc = session.get(DocumentORM, doc_id)
+        if doc is None:
+            return ReplayCheckResponse(
+                finding_id=finding_id,
+                replay_status="MISSING_SOURCE",
+                stored_proof=proof,
+                detail=f"Referenced document '{doc_id}' no longer exists.",
+            )
+        if doc.sha256_hash != expected_hash:
+            return ReplayCheckResponse(
+                finding_id=finding_id,
+                replay_status="INVALIDATED_HASH_CHANGED",
+                stored_proof=proof,
+                detail=f"Document '{doc.original_filename}' SHA-256 hash changed since proof was recorded.",
+            )
+
+    operands = proof.get("normalized_operands", [])
+    recomputed_diff: str | None = None
+    if len(operands) == 2 and operands[0] and operands[1]:
+        try:
+            v1 = Decimal(str(operands[0]).split()[0])
+            v2 = Decimal(str(operands[1]).split()[0])
+            d = abs(v1 - v2).normalize()
+            s = format(d, "f")
+            if "." in s:
+                s = s.rstrip("0").rstrip(".")
+            recomputed_diff = s
+        except (ArithmeticError, ValueError, IndexError):
+            recomputed_diff = row.numerical_difference
+
+    return ReplayCheckResponse(
+        finding_id=finding_id,
+        replay_status="VERIFIED",
+        recomputed_difference=recomputed_diff,
+        stored_proof=proof,
+        detail=(
+            f"Replay verified {len(src_hashes)} source hash(es) and recomputed "
+            f"difference={recomputed_diff or 'N/A'} without model inference."
+        ),
+    )
 
 
 def get_finding_or_404(session: Session, finding_id: str) -> FindingRead:

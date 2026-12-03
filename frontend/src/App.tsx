@@ -21,6 +21,7 @@ import type {
   Finding,
   ModelHealth,
   Project,
+  ReplayCheckResponse,
 } from "./types/api";
 
 type Tab = "overview" | "documents" | "findings" | "chainage" | "graph" | "standards" | "system";
@@ -60,6 +61,7 @@ export default function App() {
   const [searchText, setSearchText] = useState("");
   const [reviewNotes, setReviewNotes] = useState("");
   const [reviewer, setReviewer] = useState("appraisal.officer@nhai.org");
+  const [replayResult, setReplayResult] = useState<ReplayCheckResponse | null>(null);
   const [pagePreview, setPagePreview] = useState<{ docId: string; doc: string; page: number; text: string } | null>(
     null
   );
@@ -95,9 +97,17 @@ export default function App() {
 
   async function refreshProjectData(pid: string) {
     try {
-      const [docs, g] = await Promise.all([api.listDocuments(pid), api.getEvidenceGraph(pid)]);
+      const [docs, g, projFindings] = await Promise.all([
+        api.listDocuments(pid),
+        api.getEvidenceGraph(pid),
+        api.listProjectFindings(pid),
+      ]);
       setDocuments(docs);
       setGraphData(g);
+      setFindings(projFindings);
+      setSelectedFinding((prev) =>
+        prev ? projFindings.find((f) => f.id === prev.id) ?? projFindings[0] ?? null : projFindings[0] ?? null
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load project data.");
     }
@@ -175,7 +185,8 @@ export default function App() {
         "anomaly",
       ]);
       setAudit(run);
-      const list = await api.listFindings(run.id);
+      setReplayResult(null);
+      const list = await api.listProjectFindings(selectedProjectId);
       setFindings(list);
       setSelectedFinding(list[0] ?? null);
       await refreshProjectData(selectedProjectId);
@@ -201,6 +212,17 @@ export default function App() {
       setReviewNotes("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Review update failed.");
+    }
+  }
+
+  async function handleReplayCheck() {
+    if (!selectedFinding) return;
+    setError(null);
+    try {
+      const res = await api.replayFinding(selectedFinding.id);
+      setReplayResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Replay check failed.");
     }
   }
 
@@ -558,15 +580,23 @@ export default function App() {
                     filteredFindings.map((f) => (
                       <button
                         key={f.id}
-                        onClick={() => setSelectedFinding(f)}
+                        onClick={() => {
+                          setSelectedFinding(f);
+                          setReplayResult(null);
+                        }}
                         className={`w-full text-left p-4 hover:bg-slate-50 transition-colors ${
                           selectedFinding?.id === f.id ? "bg-teal-50/50 border-l-4 border-teal-700" : ""
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`text-xs px-2 py-0.5 rounded border ${SEVERITY_BADGE[f.severity]}`}>
-                            {f.severity}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className={`text-xs px-2 py-0.5 rounded border ${SEVERITY_BADGE[f.severity]}`}>
+                              {f.severity}
+                            </span>
+                            <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                              {f.revision_status}
+                            </span>
+                          </div>
                           <span className="text-xs font-mono text-slate-500">
                             {f.pipeline_name} · {f.machine_status} · {f.human_review_status}
                           </span>
@@ -582,7 +612,40 @@ export default function App() {
 
                 {selectedFinding && (
                   <div className="bg-white rounded border border-slate-200 p-5 space-y-4">
-                    <h3 className="font-semibold text-base">{selectedFinding.title}</h3>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="font-semibold text-base">{selectedFinding.title}</h3>
+                        <div className="mt-1 flex items-center gap-2 text-xs font-mono text-slate-600">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
+                            Revision: {selectedFinding.revision_status}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
+                            Officer: {selectedFinding.human_review_status}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        onClick={handleReplayCheck}
+                        className="px-3 py-1.5 rounded bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 shrink-0"
+                      >
+                        Replay Check
+                      </button>
+                    </div>
+
+                    {replayResult && replayResult.finding_id === selectedFinding.id && (
+                      <div
+                        className={`p-3 rounded border text-xs ${
+                          replayResult.replay_status === "VERIFIED"
+                            ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                            : "bg-amber-50 border-amber-200 text-amber-900"
+                        }`}
+                      >
+                        <div className="font-semibold">
+                          Deterministic Replay: {replayResult.replay_status}
+                        </div>
+                        <div className="mt-0.5">{replayResult.detail}</div>
+                      </div>
+                    )}
 
                     {/* Detect. Challenge. Verify. Explain. */}
                     <div className="grid grid-cols-2 gap-2 text-xs">

@@ -93,12 +93,13 @@ def export_report_to_csv(findings: list[FindingRead]) -> str:
 
 
 def export_report_to_pdf(report_data: dict, output_path: Path) -> Path:
-    """Render a clean, readable PDF audit report using ReportLab."""
+    """Render an NHAI Observation Letter PDF using ReportLab."""
     doc = SimpleDocTemplate(str(output_path), pagesize=A4)
     styles = getSampleStyleSheet()
     story = [
-        Paragraph("InfraAudit AI — Engineering Audit Report", styles["Title"]),
-        Spacer(1, 8),
+        Paragraph("NHAI Observation Letter — Technical DPR Appraisal", styles["Title"]),
+        Spacer(1, 6),
+        Paragraph("<b>Notice:</b> Machine-generated, for officer review.", styles["Italic"]),
         Paragraph(report_data["disclaimer"], styles["Italic"]),
         Spacer(1, 12),
         Paragraph(f"<b>Project:</b> {report_data['project']['name']}", styles["Normal"]),
@@ -109,8 +110,15 @@ def export_report_to_pdf(report_data: dict, output_path: Path) -> Path:
             f"<b>Findings:</b> {report_data['summary']['findings_count']}",
             styles["Normal"],
         ),
-        Spacer(1, 14),
-        Paragraph("Engineering Observations (Machine-Generated Candidates)", styles["Heading2"]),
+        Spacer(1, 10),
+        Paragraph(
+            "The DPR consultant is requested to reconcile the cited technical schedule and "
+            "typical cross-section (TCS) drawing sources for each observation below and submit "
+            "a revised document or written clarification.",
+            styles["Normal"],
+        ),
+        Spacer(1, 12),
+        Paragraph("Observations for Consultant Reconciliation", styles["Heading2"]),
         Spacer(1, 6),
     ]
 
@@ -122,13 +130,23 @@ def export_report_to_pdf(report_data: dict, output_path: Path) -> Path:
                 f"{r['original_filename']} (p.{r['page_number']})"
                 for r in f["supporting_references"]
             )
+            rev_status = f.get("revision_status", "NEW")
             story.append(
                 Paragraph(
-                    f"<b>{idx}. [{f['severity']}] {f['title']}</b> ({f['machine_status']} / Review: {f['human_review_status']})",
+                    f"<b>{idx}. [{f['severity']}] {f['title']}</b> "
+                    f"(Revision: {rev_status} | {f['machine_status']} | Officer Review: {f['human_review_status']})",
                     styles["Normal"],
                 )
             )
             story.append(Paragraph(f["description"], styles["Normal"]))
+            if f.get("observed_value") or f.get("comparison_value"):
+                story.append(
+                    Paragraph(
+                        f"<i>Values:</i> {f.get('observed_value', 'N/A')} vs "
+                        f"{f.get('comparison_value', 'N/A')} {f.get('units') or ''}",
+                        styles["Normal"],
+                    )
+                )
             story.append(Paragraph(f"<i>Citations:</i> {cites}", styles["Normal"]))
             story.append(Spacer(1, 8))
 

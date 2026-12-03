@@ -36,3 +36,5 @@ InfraAudit AI is a local-first, explainable engineering document auditing platfo
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Project Structure](docs/PROJECT_STRUCTURE.md)
 - [Progress Log](docs/PROGRESS.md)
+
+# InfraAudit-AI
