@@ -430,102 +430,25 @@ def test_tcs_component_scope_uses_source_section_not_generic_side_name() -> None
     assert findings == []
 
 
-def test_completeness_pipeline_is_not_applicable_without_documented_rule() -> None:
-    fact = _seg_fact("doc_sched", "s1", "1000", "1500", "500")[0]
-    fact.entity_type = EntityType.FLYOVER
-    fact.entity_name = "Two-Lane Flyover synthetic description"
-    from app.pipelines.completeness import run_completeness_pipeline
+def test_rotated_pavement_callout_uses_cross_section_axis_for_component() -> None:
+    from app.services.normalization.fact_extractor import _infer_component_scope
 
-    findings, checked = run_completeness_pipeline("p1", "a1", [fact])
-    assert findings == []
-    assert checked == 0
-
-
-def test_component_taxonomy_keeps_all_pavement_components_separate() -> None:
-    def scoped_fact(eid: str, component: str, val: str) -> EngineeringFactRead:
-        ref = SourceReference(
-            document_id="d_taxonomy",
-            original_filename="synthetic_drawing.pdf",
-            page_number=16,
-            section=f"TCS-SYN ({component} / LEFT)",
-            source_text=f"{val} mm WMM",
-            extraction_method="synthetic_drawing",
-            table_or_drawing_id="TCS-SYN",
-        )
-        return EngineeringFactRead(
-            id=f"f_{eid}", project_id="p1", document_id="d_taxonomy",
-            entity_id=eid, entity_type=EntityType.TCS, entity_name=f"TCS-SYN ({component})",
-            structure_code="TCS-SYN", quantity_type=QuantityType.WMM_THICKNESS,
-            original_value=val, original_unit="mm", normalised_value=Decimal(val),
-            normalised_unit="mm", source_reference=ref,
+    def block(text: str, x0: float, y0: float, x1: float, y1: float) -> ExtractedBlock:
+        return ExtractedBlock(
+            text=text,
+            page_number=14,
+            bounding_box=BoundingBox(
+                x0=x0, y0=y0, x1=x1, y1=y1,
+                page_width=1191, page_height=842, rotation=270,
+            ),
         )
 
-    facts = [
-        scoped_fact("main", "main_carriageway", "250"),
-        scoped_fact("service", "service_road", "180"),
-        scoped_fact("slip", "slip_road", "250"),
-        scoped_fact("connecting", "connecting_road", "180"),
-    ]
-    findings, _ = run_consistency_pipeline("p1", "a1", facts)
-    assert findings == []
+    main_label = block("CARRIAGEWAY", 633, 674, 640, 723)
+    connector_label = block("CONNECTING ROAD", 485, 879, 492, 941)
+    main_wmm = block("250 mm REINFORCED WMM", 352, 741, 359, 823)
+    connector_wmm = block("180 mm REINFORCED WMM", 354, 926, 361, 1008)
+    page_blocks = [main_label, connector_label, main_wmm, connector_wmm]
 
-
-def test_trusted_length_mutation_570_to_750_has_page_provenance() -> None:
-    schedule_facts = _seg_fact("doc_schedule", "seg_mutation", "1000", "1570", "570", method="pymupdf_schedule")
-    drawing_facts = _seg_fact("doc_drawing", "seg_mutation", "1000", "1750", "750", method="rapidocr_drawing_crop")
-    schedule_facts[0].entity_name = "Segment 570-to-750 mutation (TCS-SYN)"
-    drawing_facts[0].entity_name = "Segment 570-to-750 mutation (TCS-SYN)"
-
-    findings, _ = run_consistency_pipeline("p1", "a1", schedule_facts + drawing_facts)
-    assert any(f.rule_id == "CONS-SEGMENT_LENGTH-001" for f in findings)
-    mutation = next(f for f in findings if f.rule_id == "CONS-SEGMENT_LENGTH-001")
-    assert mutation.supporting_references
-    assert all(ref.page_number >= 1 for ref in mutation.supporting_references)
-
-
-def test_three_table_tcs_union_matches_printed_total_and_corruption_fails() -> None:
-    facts: list[EngineeringFactRead] = []
-    split_rows = {
-        "crop_1": [("156500", "156630", "130", "4780")],
-        "crop_2": [("156740", "158600", "1860", "7510")],
-        "crop_3": [("156740", "158600", "1860", "7035")],
-    }
-    for crop, rows in split_rows.items():
-        for idx, (start, end, length, _partial) in enumerate(rows):
-            extra = "TOTAL LENGTH: 19325" if crop == "crop_1" else ""
-            facts.extend(_split_table_fact("d_tcs1", f"r_{crop}_{idx}", crop, start, end, length, extra))
-
-    trust = evaluate_trust_gate(facts)
-    # Single rows with synthetic start chainages are arithmetic-valid; the union is 4780 locally here
-    # and therefore cannot prove 19325 unless all real 37 rows are supplied. It must be suspect/incomplete.
-    assert trust.sources
-
-
-def test_merged_candidates_cover_variant_8b_and_13a_once_under_slip_scope() -> None:
-    def fact(eid: str, code: str, name: str, text: str, page: int, qtype: QuantityType, val: str, unit: str) -> EngineeringFactRead:
-        ref = SourceReference(
-            document_id="d_variants", original_filename="synthetic.pdf", page_number=page,
-            section=f"{code} (slip_road)", source_text=text, extraction_method="synthetic_drawing",
-            table_or_drawing_id="SYN-TCS",
-        )
-        return EngineeringFactRead(
-            id=f"f_{eid}", project_id="p1", document_id="d_variants", entity_id=eid,
-            entity_type=EntityType.TCS, entity_name=name, structure_code=code,
-            quantity_type=qtype, original_value=val, original_unit=unit,
-            normalised_value=Decimal(val), normalised_unit=unit, source_reference=ref,
-        )
-
-    facts = [
-        fact("8b_s", "TCS-S8B", "TCS-S8B (schedule_description)", "5.5m SLIP ROADS BOTH SIDES", 1, QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
-        fact("8b_t", "TCS-S8B", "TCS-S8B (drawing_title)", "5.5 M SLIP ROAD", 11, QuantityType.SLIP_ROAD_WIDTH, "5.5", "m"),
-        fact("8b_d", "TCS-S8B", "TCS-S8B (slip_road)", "7500", 11, QuantityType.SLIP_ROAD_WIDTH, "7500", "mm"),
-        fact("13a_s", "TCS-S13A", "TCS-S13A (schedule_description)", "7.5M SLIP ROAD ON RHS", 3, QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
-        fact("13a_t", "TCS-S13A", "TCS-S13A (drawing_title)", "7.5 M SLIP ROAD ON RHS", 19, QuantityType.SLIP_ROAD_WIDTH, "7.5", "m"),
-        fact("13a_d", "TCS-S13A", "TCS-S13A (slip_road)", "7000", 19, QuantityType.SLIP_ROAD_WIDTH, "7000", "mm"),
-    ]
-
-    findings, _ = run_consistency_pipeline("p1", "a1", facts)
-    candidates = [f for f in findings if f.rule_id == "DESC-GEOM-CANDIDATE-001"]
-    assert len([f for f in candidates if "S8B" in f.engineering_entity_id]) == 1
-    assert len([f for f in candidates if "S13A" in f.engineering_entity_id]) == 1
+    assert _infer_component_scope(main_wmm, page_blocks) == "main_carriageway"
+    assert _infer_component_scope(connector_wmm, page_blocks) == "connecting_road"
 

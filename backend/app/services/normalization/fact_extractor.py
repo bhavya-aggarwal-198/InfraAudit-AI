@@ -366,9 +366,14 @@ def _infer_component_scope(block: ExtractedBlock, pblocks: list[ExtractedBlock])
     if block.bounding_box is None:
         return "main_carriageway"
 
-    bx = (block.bounding_box.x0 + block.bounding_box.x1) / 2.0
-    by = (block.bounding_box.y0 + block.bounding_box.y1) / 2.0
-    best_dist = 1e9
+    rotation = block.bounding_box.rotation % 360
+    cross_section_axis = "y" if rotation in {90, 270} else "x"
+    block_center = (
+        (block.bounding_box.y0 + block.bounding_box.y1) / 2.0
+        if cross_section_axis == "y"
+        else (block.bounding_box.x0 + block.bounding_box.x1) / 2.0
+    )
+    best_dist = float("inf")
     best_comp = "main_carriageway"
 
     for ob in pblocks:
@@ -389,9 +394,12 @@ def _infer_component_scope(block: ExtractedBlock, pblocks: list[ExtractedBlock])
             comp = "main_carriageway"
         if comp is None:
             continue
-        ox = (ob.bounding_box.x0 + ob.bounding_box.x1) / 2.0
-        oy = (ob.bounding_box.y0 + ob.bounding_box.y1) / 2.0
-        dist = abs(ox - bx) + abs(oy - by)
+        label_center = (
+            (ob.bounding_box.y0 + ob.bounding_box.y1) / 2.0
+            if cross_section_axis == "y"
+            else (ob.bounding_box.x0 + ob.bounding_box.x1) / 2.0
+        )
+        dist = abs(label_center - block_center)
         if dist <= 500 and dist < best_dist:
             best_dist = dist
             best_comp = comp
