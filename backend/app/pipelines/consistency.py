@@ -182,6 +182,96 @@ def qtype_is_title_dim(qtype: QuantityType) -> bool:
     }
 
 
+def _description_geometry_candidates(
+    project_id: str,
+    audit_id: str,
+    facts: list[EngineeringFactRead],
+) -> tuple[list[FindingCreate], int]:
+    """Generate evidence-linked candidates for title/schedule/drawing geometry conflicts."""
+    by_tcs: dict[str, list[EngineeringFactRead]] = {}
+    for fact in facts:
+        if fact.entity_type == EntityType.TCS and fact.structure_code:
+            by_tcs.setdefault(fact.structure_code, []).append(fact)
+
+    findings: list[FindingCreate] = []
+    checked = 0
+    for tcs_code, tcs_facts in by_tcs.items():
+        schedule_texts = [
+            fact.source_reference.source_text
+            for fact in tcs_facts
+            if "schedule_description" in fact.entity_name.lower()
+        ]
+        drawing_texts = [
+            fact.source_reference.source_text
+            for fact in tcs_facts
+            if "drawing_title" in fact.entity_name.lower()
+        ]
+        drawing_refs = [
+            fact.source_reference
+            for fact in tcs_facts
+            if "drawing_title" in fact.entity_name.lower() or "drawing_dimension" in fact.entity_name.lower()
+        ]
+        if not schedule_texts or not drawing_texts:
+            continue
+
+        schedule = " ".join(schedule_texts).upper()
+        drawing = " ".join(drawing_texts).upper()
+        checked += 1
+
+        conflict = False
+        claim = ""
+        if "WITHOUT CONNECTING ROAD" in drawing and "CONNECTING ROAD" in schedule:
+            conflict = True
+            claim = "drawing title says without connecting road while schedule/drawing dimension indicate a connecting road"
+        elif "5.5" in schedule and "5500" in drawing:
+            pass
+
+        schedule_right = "ON RHS" in schedule or "ON R.H.S" in schedule or "ON RIGHT" in schedule
+        drawing_right = "ON R.H.S" in drawing or "ON RHS" in drawing or "ON RIGHT" in drawing
+        schedule_left = "ON LHS" in schedule or "ON L.H.S" in schedule or "ON LEFT" in schedule
+        drawing_left = "ON L.H.S" in drawing or "ON LHS" in drawing or "ON LEFT" in drawing
+        if schedule_right != drawing_right or schedule_left != drawing_left:
+            if ("SLIP ROAD" in schedule or "SLIP ROAD" in drawing) and schedule != drawing:
+                conflict = True
+                claim = "schedule slip-road side differs from drawing title side"
+
+        if "SLIP ROAD" in schedule and "SLIP ROAD" in drawing and "BOTH SIDE" in drawing:
+            conflict = True
+            claim = "schedule and drawing title differ on slip-road presence/side"
+
+        if conflict:
+            refs = list(dict.fromkeys(drawing_refs + [fact.source_reference for fact in tcs_facts if "schedule_description" in fact.entity_name.lower()]))
+            findings.append(
+                FindingCreate(
+                    project_id=project_id,
+                    audit_id=audit_id,
+                    pipeline_name="consistency",
+                    engineering_entity_id=f"TCS:{tcs_code}:description_geometry",
+                    title=f"Description-versus-geometry candidate for {tcs_code}",
+                    description=(
+                        f"{tcs_code}: {claim}. Schedule and drawing title/dimension attributes were compared "
+                        "as independent sources; this is a review candidate, not a standard violation."
+                    ),
+                    severity=Severity.MAJOR.value,
+                    rule_id="DESC-GEOM-CANDIDATE-001",
+                    observed_value=drawing[:500],
+                    comparison_value=schedule[:500],
+                    supporting_references=refs,
+                    suggested_corrective_action="Verify the schedule row and drawing title/dimension side/width against the source drawings.",
+                    verification_checks=[
+                        VerificationCheck(
+                            check_name="description_geometry_comparison",
+                            passed=True,
+                            detail=f"Compared schedule={schedule[:500]} with drawing={drawing[:500]}",
+                        )
+                    ],
+                    machine_status=MachineStatus.VERIFIED_CANDIDATE.value,
+                )
+            )
+
+    return findings, checked
+
+
 def run_consistency_pipeline(
     project_id: str,
     audit_id: str,
@@ -211,6 +301,10 @@ def run_consistency_pipeline(
     internal_findings, internal_cmp = _check_internal_tcs_conflicts(project_id, audit_id, safe_facts)
     findings.extend(internal_findings)
     comparisons_count += internal_cmp
+
+    description_findings, description_cmp = _description_geometry_candidates(project_id, audit_id, safe_facts)
+    findings.extend(description_findings)
+    comparisons_count += description_cmp
 
     # 2. Cross-document entity matching & comparison
     matched_groups = match_entities_across_documents(safe_facts)
@@ -314,5 +408,9 @@ def run_consistency_pipeline(
                         )
                     )
                     break  # one verified discrepancy per doc pair per quantity
+
+    # 3. Generic description-versus-geometry candidates (G1-G3)
+    description_geometry_findings, _ = _description_geometry_candidates(project_id, audit_id, facts)
+    findings.extend(description_geometry_findings)
 
     return findings, comparisons_count
