@@ -130,8 +130,32 @@ def ingest_document(
             )
             session.add(fact_orm)
 
+        tcs_ids = sorted({f.structure_code for f in facts if f.structure_code})
+        units_found = sorted({f.original_unit for f in facts if f.original_unit})
+        rotations = sorted({p.rotation for p in pages if p.rotation != 0})
+        scanned_empty = sum(1 for p in pages if p.page_type == "SCANNED" and len(p.raw_text.strip()) < 20)
+
+        if len(facts) == 0:
+            support_level = "UNSUPPORTED"
+        elif scanned_empty > 0:
+            support_level = "PARTIAL"
+        else:
+            support_level = "SUPPORTED"
+
+        understanding = {
+            "detected_category": document_category.value,
+            "pages_total": len(pages),
+            "rotations_fixed": rotations,
+            "tcs_or_entity_ids": tcs_ids,
+            "units_discovered": units_found,
+            "facts_extracted": len(facts),
+            "support_level": support_level,
+        }
+
         doc_orm.page_count = len(pages)
         doc_orm.processing_status = "PROCESSED"
+        doc_orm.support_level = support_level
+        doc_orm.understanding_report_json = json.dumps(understanding, ensure_ascii=False)
         session.commit()
         session.refresh(doc_orm)
         return doc_orm

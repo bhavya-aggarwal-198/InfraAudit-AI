@@ -18,6 +18,7 @@ export interface DocumentItem {
   revision: string;
   page_count: number;
   processing_status: string;
+  support_level?: string;
   error_message?: string | null;
   created_at: string;
 }
@@ -85,6 +86,9 @@ export interface AuditRun {
   documents_reviewed: number;
   facts_compared: number;
   findings_count: number;
+  config_version?: string;
+  code_commit?: string | null;
+  created_at?: string;
 }
 
 export interface EvidenceGraphData {

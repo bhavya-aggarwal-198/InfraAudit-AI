@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import select
@@ -137,6 +138,10 @@ def orm_to_audit_read(row: AuditORM) -> AuditRead:
         documents_reviewed=row.documents_reviewed,
         facts_compared=row.facts_compared,
         findings_count=row.findings_count,
+        config_version=row.config_version,
+        code_commit=row.code_commit,
+        model_versions=json.loads(row.model_versions_json or "{}"),
+        cache_keys=json.loads(row.cache_keys_json or "[]"),
         error_message=row.error_message,
         started_at=row.started_at,
         completed_at=row.completed_at,
@@ -207,12 +212,29 @@ def get_document_page(
     )
 
 
+def _get_git_commit(project_root: Path | None = None) -> str:
+    import subprocess
+
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(project_root or Path(__file__).resolve().parents[3]),
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        return out or "unknown"
+    except (subprocess.SubprocessError, OSError):
+        return "unknown"
+
+
 def run_project_audit(
     session: Session,
     project_id: str,
     pipelines: list[str],
     allow_concurrent: bool = False,
 ) -> AuditRead:
+    from app.core.rules_config import get_rules_config
+
     get_project_or_404(session, project_id)
 
     if not allow_concurrent:
@@ -227,7 +249,9 @@ def run_project_audit(
             )
 
     docs = list_project_documents(session, project_id)
-    processed_docs = [d for d in docs if d.processing_status == "PROCESSED"]
+    processed_docs = [d for d in docs if d.processing_status == "PROCESSED" and d.support_level != "UNSUPPORTED"]
+    rules_cfg = get_rules_config()
+    commit_hash = _get_git_commit()
 
     audit = AuditORM(
         id=str(uuid4()),
@@ -235,13 +259,21 @@ def run_project_audit(
         status=AuditStatus.RUNNING.value,
         pipelines_requested=json.dumps(pipelines),
         documents_reviewed=len(processed_docs),
+        config_version=rules_cfg.get("config_version", "2.0.0"),
+        code_commit=commit_hash,
+        model_versions_json=json.dumps({"extraction": "pymupdf+rapidocr", "llm_enabled": False}),
+        cache_keys_json=json.dumps([d.sha256_hash[:12] for d in processed_docs]),
         started_at=_utcnow(),
     )
     session.add(audit)
     session.flush()
 
     try:
-        facts_stmt = select(EngineeringFactORM).where(EngineeringFactORM.project_id == project_id)
+        supported_doc_ids = {d.id for d in processed_docs}
+        facts_stmt = select(EngineeringFactORM).where(
+            EngineeringFactORM.project_id == project_id,
+            EngineeringFactORM.document_id.in_(supported_doc_ids) if supported_doc_ids else False,
+        )
         fact_rows = list(session.execute(facts_stmt).scalars().all())
         doc_map = {d.id: d for d in docs}
         for row in fact_rows:

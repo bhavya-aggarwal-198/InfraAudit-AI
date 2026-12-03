@@ -200,12 +200,52 @@ def _extract_schedule_segments(
     original_filename: str,
     blocks: list[ExtractedBlock],
 ) -> list[EngineeringFactCreate]:
-    """Extract highway road segments from tabular schedules (SrNo, From, To, Length, TCS, Desc)."""
+    """Extract highway road segments from tabular schedules (vertical cells OR pipe-delimited rows)."""
     facts: list[EngineeringFactCreate] = []
+    pipe_row_re = re.compile(
+        r"^\s*\d+\s*\|\s*(\d{1,4}\+\d{3}(?:\.\d+)?)\s*\|\s*(\d{1,4}\+\d{3}(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(TCS-\s*\d+(?:\s*\([A-Z]\)|[A-Z])?)(?:\s*\|\s*(.*))?$",
+        re.IGNORECASE,
+    )
     n = len(blocks)
     i = 0
     while i < n:
         txt = blocks[i].text.strip()
+        pm = pipe_row_re.match(txt)
+        if pm:
+            ch1, ch2, stated_len, raw_tcs, desc = pm.group(1), pm.group(2), pm.group(3), pm.group(4), (pm.group(5) or "").strip()
+            c_from = parse_chainage(f"Ch. {ch1}")
+            c_to = parse_chainage(f"Ch. {ch2}")
+            tcs_m = _TCS_CODE_RE.search(raw_tcs)
+            tcs_code = _norm_tcs_match(tcs_m) if tcs_m else raw_tcs.upper()
+            if c_from and c_to:
+                eid = f"seg_{tcs_code}_{ch1}_{ch2}"
+                ename = f"Segment {ch1} to {ch2} ({tcs_code})"
+                ref = _make_ref(document_id, original_filename, blocks[i], section=desc or None, table_id="TCS_SCHEDULE")
+                for qtype, val in (
+                    (QuantityType.SEGMENT_START_M, c_from.metres_value),
+                    (QuantityType.SEGMENT_END_M, c_to.metres_value),
+                    (QuantityType.SEGMENT_LENGTH, Decimal(stated_len)),
+                ):
+                    facts.append(
+                        EngineeringFactCreate(
+                            project_id=project_id,
+                            document_id=document_id,
+                            entity_id=eid,
+                            entity_type=EntityType.ROAD_SEGMENT,
+                            entity_name=ename,
+                            structure_code=tcs_code,
+                            chainage=c_from,
+                            quantity_type=qtype,
+                            original_value=str(val),
+                            original_unit="m",
+                            normalised_value=val,
+                            normalised_unit="m",
+                            source_reference=ref,
+                        )
+                    )
+            i += 1
+            continue
+
         # Look for a chainage token followed by another chainage token within next 2 blocks
         if _CHAINAGE_TOKEN_RE.match(txt) and i + 2 < n:
             next1 = blocks[i + 1].text.strip()

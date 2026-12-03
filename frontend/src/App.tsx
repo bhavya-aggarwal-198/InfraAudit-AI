@@ -450,7 +450,7 @@ export default function App() {
                       <th className="px-4 py-3">Category</th>
                       <th className="px-4 py-3">Rev</th>
                       <th className="px-4 py-3">Pages</th>
-                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Support</th>
                       <th className="px-4 py-3">Action</th>
                     </tr>
                   </thead>
@@ -468,7 +468,7 @@ export default function App() {
                           <td className="px-4 py-3">{d.document_category}</td>
                           <td className="px-4 py-3 font-mono">{d.revision}</td>
                           <td className="px-4 py-3">{d.page_count}</td>
-                          <td className="px-4 py-3">{d.processing_status}</td>
+                          <td className="px-4 py-3 font-mono text-xs">{d.support_level ?? d.processing_status}</td>
                           <td className="px-4 py-3">
                             <button
                               onClick={() => handleOpenSourcePage(d.id, d.original_filename, 1)}
@@ -492,7 +492,13 @@ export default function App() {
                 <div className="bg-white p-4 rounded border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="space-x-4">
                     <span>
+                      <strong>Run ID:</strong> <span className="font-mono">{audit.id.slice(0, 8)}</span>
+                    </span>
+                    <span>
                       <strong>Status:</strong> <span className="font-mono">{audit.status}</span>
+                    </span>
+                    <span>
+                      <strong>Config:</strong> <span className="font-mono">v{audit.config_version ?? "2.0.0"}</span>
                     </span>
                     <span>
                       <strong>Checks Compared:</strong> {audit.facts_compared}

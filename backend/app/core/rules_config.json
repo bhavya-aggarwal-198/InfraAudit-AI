@@ -1,0 +1,35 @@
+{
+  "config_version": "2.0.0",
+  "description": "Versioned engineering patterns, tolerances, and outlier thresholds for InfraAudit AI.",
+  "tolerances": {
+    "length_m": "0.5",
+    "width_m": "0.01",
+    "layer_thickness_mm": "0.1",
+    "percent": "0.01",
+    "chainage_location_m": "10.0",
+    "row_arithmetic_m": "1.0",
+    "table_total_m": "1.0"
+  },
+  "trust_gate": {
+    "min_valid_row_ratio": 0.8,
+    "retry_dpi": 300,
+    "explanation": "Tables with <80% row checksum validity or mismatched union totals are marked EXTRACTION_SUSPECT."
+  },
+  "outlier_detection": {
+    "method": "MAD",
+    "min_samples": 5,
+    "modified_z_threshold": 3.5,
+    "explanation": "Modified Z-score = 0.6745 * |x - median| / MAD; values > 3.5 are flagged as Advisory candidates."
+  },
+  "patterns": {
+    "tcs_code": "\\bTCS-\\s*(\\d+)(?:\\s*\\(([A-Z])\\)|([A-Z]))?(?!\\w)",
+    "chainage_token": "^\\d{1,4}\\+\\d{3}(?:\\.\\d+)?$",
+    "component_keywords": {
+      "service_road": ["SERVICE ROAD"],
+      "slip_road": ["SLIP ROAD"],
+      "connecting_road": ["CONNECTING ROAD"],
+      "main_carriageway": ["CARRIAGEWAY", "CARRIGEWAY"]
+    },
+    "title_ignore_phrases": ["WITH ", "ON ONE", "ON BOTH", "EMBANKMENT", "4-LANE", "2-LANE"]
+  }
+}

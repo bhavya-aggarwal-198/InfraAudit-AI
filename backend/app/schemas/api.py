@@ -44,6 +44,7 @@ class DocumentRead(BaseModel):
     revision: str
     page_count: int
     processing_status: str
+    support_level: str = "SUPPORTED"
     error_message: str | None = None
     created_at: datetime
 
@@ -76,6 +77,10 @@ class AuditRead(BaseModel):
     documents_reviewed: int
     facts_compared: int
     findings_count: int
+    config_version: str = "2.0.0"
+    code_commit: str | None = None
+    model_versions: dict = Field(default_factory=dict)
+    cache_keys: list[str] = Field(default_factory=list)
     error_message: str | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
