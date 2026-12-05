@@ -1,9 +1,9 @@
-"""Central model registry with dynamic Ollama discovery, digest tracking, and fallbacks."""
+"""Central model registry with dynamic Ollama discovery, live telemetry metrics, and fallbacks."""
 
 import base64
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -28,10 +28,27 @@ class RegisteredModel:
     recommended_num_ctx: int = 4096
     min_free_ram_mb: int = 1500
     family: str = ""
+    parameter_count: str | None = None
+    assigned_agents: list[str] = field(default_factory=list)
+    # Live telemetry tracking
+    execution_status: str = "IDLE"  # IDLE | QUEUED | LOADING_MODEL | RUNNING
+    active_agent_id: str | None = None
+    active_document: str | None = None
+    active_pipeline: str | None = None
+    active_task: str | None = None
+    inference_calls: int = 0
+    successful_executions: int = 0
+    failed_executions: int = 0
+    retry_count: int = 0
+    total_inference_seconds: float = 0.0
+    last_load_ms: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    tokens_per_second: float | None = None
 
 
 class ModelRegistry:
-    """Tracks availability, digests, latency, memory needs, and fallbacks for all models."""
+    """Tracks availability, digests, live inference state, and telemetry for all local engines."""
 
     def __init__(self) -> None:
         self._models: dict[str, RegisteredModel] = {
@@ -44,6 +61,8 @@ class ModelRegistry:
                 recommended_num_ctx=2048,
                 min_free_ram_mb=2800,
                 family="qwen-vl",
+                parameter_count="3.8B",
+                assigned_agents=["Primary Vision Analysis Agent"],
             ),
             "granite3.2-vision:2b": RegisteredModel(
                 name="granite3.2-vision:2b",
@@ -54,6 +73,8 @@ class ModelRegistry:
                 recommended_num_ctx=4096,
                 min_free_ram_mb=2400,
                 family="granite-vision",
+                parameter_count="2.5B",
+                assigned_agents=["Independent Visual Verification Agent"],
             ),
             "gemma3:4b": RegisteredModel(
                 name="gemma3:4b",
@@ -64,6 +85,8 @@ class ModelRegistry:
                 recommended_num_ctx=4096,
                 min_free_ram_mb=3200,
                 family="gemma",
+                parameter_count="4.3B",
+                assigned_agents=["Document Challenger Agent", "Adversarial Critic Agent"],
             ),
             "qwen2.5:3b": RegisteredModel(
                 name="qwen2.5:3b",
@@ -74,6 +97,15 @@ class ModelRegistry:
                 recommended_num_ctx=4096,
                 min_free_ram_mb=2000,
                 family="qwen2.5",
+                parameter_count="3.1B",
+                assigned_agents=[
+                    "Document Classification Agent",
+                    "Initial Hypothesis Agent",
+                    "Adversarial Critic Agent",
+                    "Alternative Explanation Agent",
+                    "Hallucination Detection Agent",
+                    "Independent Evaluator Agent",
+                ],
             ),
             "qwen2.5:7b": RegisteredModel(
                 name="qwen2.5:7b",
@@ -84,6 +116,12 @@ class ModelRegistry:
                 recommended_num_ctx=4096,
                 min_free_ram_mb=4200,
                 family="qwen2.5",
+                parameter_count="7.6B",
+                assigned_agents=[
+                    "Dynamic Audit Planning Agent",
+                    "Revised Analysis Agent",
+                    "Evidence Consolidation Agent",
+                ],
             ),
             "qwen3.5:9b": RegisteredModel(
                 name="qwen3.5:9b",
@@ -94,6 +132,8 @@ class ModelRegistry:
                 recommended_num_ctx=4096,
                 min_free_ram_mb=5500,
                 family="qwen3.5",
+                parameter_count="9.0B",
+                assigned_agents=["Chief Audit Agent"],
             ),
             "bge-small": RegisteredModel(
                 name="bge-small",
@@ -102,6 +142,8 @@ class ModelRegistry:
                 modality="embedding",
                 fallback="bm25_exact_keyword",
                 family="bge",
+                parameter_count="33M",
+                assigned_agents=["Corrective Retrieval Agent", "Engineering Standards Retrieval Agent"],
             ),
             "bge-reranker": RegisteredModel(
                 name="bge-reranker",
@@ -110,6 +152,8 @@ class ModelRegistry:
                 modality="reranker",
                 fallback="rrf_bm25_ranking",
                 family="bge",
+                parameter_count="278M",
+                assigned_agents=["Engineering Standards Retrieval Agent"],
             ),
             "rapidocr": RegisteredModel(
                 name="rapidocr",
@@ -118,6 +162,7 @@ class ModelRegistry:
                 modality="ocr",
                 fallback="native_pymupdf_text",
                 family="ppocr",
+                assigned_agents=["OCR Recovery Agent"],
             ),
             "docling": RegisteredModel(
                 name="docling",
@@ -126,6 +171,7 @@ class ModelRegistry:
                 modality="layout",
                 fallback="pymupdf_text_blocks",
                 family="docling",
+                assigned_agents=["Document Structure Understanding Agent", "Table Intelligence Agent"],
             ),
             "pymupdf": RegisteredModel(
                 name="pymupdf",
@@ -134,6 +180,7 @@ class ModelRegistry:
                 modality="parser",
                 availability="AVAILABLE",
                 family="pymupdf",
+                assigned_agents=["Native PDF Extraction Agent", "Engineering Drawing Interpretation Agent"],
             ),
         }
 
@@ -144,17 +191,41 @@ class ModelRegistry:
         m = self._models.get(name)
         return (m.digest or "unknown") if m else "unknown"
 
+    def set_execution_state(
+        self,
+        model_name: str,
+        status: str,
+        *,
+        agent_id: str | None = None,
+        document: str | None = None,
+        pipeline: str | None = None,
+        task: str | None = None,
+    ) -> None:
+        m = self._models.get(model_name)
+        if not m:
+            return
+        m.execution_status = status
+        m.active_agent_id = agent_id
+        m.active_document = document
+        m.active_pipeline = pipeline
+        m.active_task = task
+
     def refresh_availability(self, settings: Settings) -> list[dict[str, Any]]:
-        """Discover Ollama models dynamically (including digests) and verify local components."""
-        url = f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/tags"
+        """Discover Ollama models dynamically (tags + digests + /api/ps active loaded state)."""
+        base = settings.OLLAMA_BASE_URL.rstrip("/")
         ollama_map: dict[str, dict[str, Any]] = {}
+        loaded_names: set[str] = set()
         ollama_error: str | None = None
         try:
             with httpx.Client(timeout=4.0) as client:
-                resp = client.get(url)
+                resp = client.get(f"{base}/api/tags")
                 resp.raise_for_status()
                 for m in resp.json().get("models", []):
                     ollama_map[m.get("name", "")] = m
+                ps_resp = client.get(f"{base}/api/ps")
+                if ps_resp.status_code == 200:
+                    for pm in ps_resp.json().get("models", []):
+                        loaded_names.add(pm.get("name", ""))
         except (httpx.HTTPError, ValueError) as exc:
             ollama_error = str(exc)
 
@@ -167,9 +238,16 @@ class ModelRegistry:
                     meta = ollama_map[m.name]
                     m.size_bytes = meta.get("size")
                     m.digest = meta.get("digest")
+                    details = meta.get("details") or {}
+                    if details.get("parameter_size"):
+                        m.parameter_count = str(details["parameter_size"])
                     if m.availability not in {"DEGRADED"}:
                         m.availability = "AVAILABLE"
                         m.failure_reason = None
+                    if m.name in loaded_names and m.execution_status == "IDLE":
+                        m.execution_status = "LOADED"
+                    elif m.name not in loaded_names and m.execution_status == "LOADED":
+                        m.execution_status = "IDLE"
                 else:
                     m.availability = "UNAVAILABLE"
                     m.failure_reason = f"Model '{m.name}' not found in local Ollama."
@@ -214,24 +292,77 @@ class ModelRegistry:
                 "size_bytes": m.size_bytes,
                 "digest": m.digest,
                 "recommended_num_ctx": m.recommended_num_ctx,
+                "parameter_count": m.parameter_count,
+                "execution_status": m.execution_status,
+                "assigned_agents": m.assigned_agents,
+                "active_agent_id": m.active_agent_id,
+                "active_document": m.active_document,
+                "active_pipeline": m.active_pipeline,
+                "active_task": m.active_task,
+                "inference_calls": m.inference_calls,
+                "successful_executions": m.successful_executions,
+                "failed_executions": m.failed_executions,
+                "retry_count": m.retry_count,
+                "total_inference_seconds": round(m.total_inference_seconds, 3),
+                "mean_latency_seconds": (
+                    round(m.total_inference_seconds / m.inference_calls, 3)
+                    if m.inference_calls > 0
+                    else None
+                ),
+                "last_load_ms": m.last_load_ms,
+                "input_tokens": m.input_tokens,
+                "output_tokens": m.output_tokens,
+                "tokens_per_second": m.tokens_per_second,
             }
             for m in self._models.values()
         ]
 
-    def record_success(self, model_name: str, latency_s: float) -> None:
-        if model_name in self._models:
-            m = self._models[model_name]
-            m.availability = "AVAILABLE"
-            m.latency_seconds = round(latency_s, 3)
-            m.last_successful_inference = datetime.now(UTC).isoformat()
-            m.failure_reason = None
+    def record_success(
+        self,
+        model_name: str,
+        latency_s: float,
+        *,
+        load_ms: float | None = None,
+        prompt_tokens: int = 0,
+        eval_tokens: int = 0,
+        eval_duration_ns: int = 0,
+        retries: int = 0,
+    ) -> None:
+        m = self._models.get(model_name)
+        if not m:
+            return
+        m.availability = "AVAILABLE"
+        m.execution_status = "IDLE"
+        m.active_agent_id = None
+        m.active_task = None
+        m.latency_seconds = round(latency_s, 3)
+        m.last_successful_inference = datetime.now(UTC).isoformat()
+        m.failure_reason = None
+        m.inference_calls += 1
+        m.successful_executions += 1
+        m.retry_count += retries
+        m.total_inference_seconds += latency_s
+        if load_ms is not None:
+            m.last_load_ms = round(load_ms, 2)
+        m.input_tokens += prompt_tokens
+        m.output_tokens += eval_tokens
+        if eval_tokens > 0 and eval_duration_ns > 0:
+            m.tokens_per_second = round(eval_tokens / (eval_duration_ns / 1e9), 2)
 
-    def record_failure(self, model_name: str, latency_s: float, reason: str) -> None:
-        if model_name in self._models:
-            m = self._models[model_name]
-            m.availability = "DEGRADED"
-            m.latency_seconds = round(latency_s, 3)
-            m.failure_reason = reason
+    def record_failure(self, model_name: str, latency_s: float, reason: str, retries: int = 0) -> None:
+        m = self._models.get(model_name)
+        if not m:
+            return
+        m.availability = "DEGRADED"
+        m.execution_status = "IDLE"
+        m.active_agent_id = None
+        m.active_task = None
+        m.latency_seconds = round(latency_s, 3)
+        m.failure_reason = reason
+        m.inference_calls += 1
+        m.failed_executions += 1
+        m.retry_count += retries
+        m.total_inference_seconds += latency_s
 
 
 _REGISTRY = ModelRegistry()
@@ -272,18 +403,27 @@ def call_vision_model_json(
             {"role": "user", "content": prompt, "images": [b64]},
         ],
     }
+    registry.set_execution_state(model, "RUNNING", agent_id="T2-10-primary-vision", task="Vision crop OCR verification")
     t0 = time.perf_counter()
     try:
         with httpx.Client(timeout=timeout) as client:
             resp = client.post(url, json=payload)
             resp.raise_for_status()
-            raw = resp.json().get("message", {}).get("content", "").strip()
+            body = resp.json()
+            raw = body.get("message", {}).get("content", "").strip()
         dt = time.perf_counter() - t0
         parsed = json.loads(raw)
         if not isinstance(parsed, dict):
             registry.record_failure(model, dt, "Non-object JSON response")
             return None, dt, "Non-object JSON response"
-        registry.record_success(model, dt)
+        registry.record_success(
+            model,
+            dt,
+            load_ms=(body.get("load_duration", 0) or 0) / 1e6,
+            prompt_tokens=int(body.get("prompt_eval_count", 0) or 0),
+            eval_tokens=int(body.get("eval_count", 0) or 0),
+            eval_duration_ns=int(body.get("eval_duration", 0) or 0),
+        )
         return parsed, dt, None
     except (httpx.HTTPError, json.JSONDecodeError, ValueError) as exc:
         dt = time.perf_counter() - t0

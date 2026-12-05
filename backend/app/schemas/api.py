@@ -32,6 +32,10 @@ class ProjectRead(BaseModel):
     updated_at: datetime
 
 
+class DocumentCategoryUpdate(BaseModel):
+    document_category: str = Field(min_length=2, max_length=64)
+
+
 class DocumentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -46,6 +50,7 @@ class DocumentRead(BaseModel):
     page_count: int
     processing_status: str
     support_level: str = "SUPPORTED"
+    understanding_report_json: str = "{}"
     error_message: str | None = None
     created_at: datetime
 
@@ -69,6 +74,41 @@ class AuditCreate(BaseModel):
     use_llm: bool | None = None
     disable_cache: bool = False
     allow_concurrent: bool = False
+    async_execution: bool = False
+
+
+class AuditExecutionEventRead(BaseModel):
+    id: str
+    audit_id: str
+    project_id: str
+    sequence_number: int
+    event_type: str
+    document_id: str | None = None
+    pipeline_id: str | None = None
+    agent_id: str | None = None
+    agent_execution_id: str | None = None
+    parent_execution_id: str | None = None
+    model_id: str | None = None
+    finding_id: str | None = None
+    previous_status: str | None = None
+    current_status: str | None = None
+    reflection_iteration: int = 0
+    evidence_refs: list[dict] = Field(default_factory=list)
+    metadata: dict = Field(default_factory=dict)
+    error_detail: str | None = None
+    timestamp: datetime
+
+
+class SystemTelemetryResponse(BaseModel):
+    cpu_percent: float
+    memory_used_mb: float
+    memory_available_mb: float
+    memory_total_mb: float
+    process_rss_mb: float
+    ollama_rss_mb: float | None = None
+    loaded_models: list[str] = Field(default_factory=list)
+    active_inference_calls: int = 0
+    timestamp: datetime
 
 
 class AuditRead(BaseModel):
@@ -177,6 +217,23 @@ class ModelInfo(BaseModel):
     digest: str | None = None
     recommended_num_ctx: int = 4096
     available: bool = True
+    parameter_count: str | None = None
+    execution_status: str = "IDLE"
+    assigned_agents: list[str] = Field(default_factory=list)
+    active_agent_id: str | None = None
+    active_document: str | None = None
+    active_pipeline: str | None = None
+    active_task: str | None = None
+    inference_calls: int = 0
+    successful_executions: int = 0
+    failed_executions: int = 0
+    retry_count: int = 0
+    total_inference_seconds: float = 0.0
+    mean_latency_seconds: float | None = None
+    last_load_ms: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    tokens_per_second: float | None = None
 
 
 class ModelHealthResponse(BaseModel):

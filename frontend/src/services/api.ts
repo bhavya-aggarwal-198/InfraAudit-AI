@@ -1,5 +1,6 @@
 import type {
   AgentSpecItem,
+  AuditExecutionEvent,
   AuditMode,
   AuditRun,
   DocumentItem,
@@ -8,6 +9,7 @@ import type {
   ModelHealth,
   Project,
   ReplayCheckResponse,
+  SystemTelemetry,
 } from "../types/api";
 
 const API_BASE = "/api/v1";
@@ -43,6 +45,13 @@ export const api = {
     }),
   pageImageUrl: (docId: string, page: number) =>
     `${API_BASE}/documents/${docId}/pages/${page}/image`,
+  documentFileUrl: (docId: string) => `${API_BASE}/documents/${docId}/file`,
+  overrideDocumentClassification: (docId: string, document_category: string) =>
+    request<DocumentItem>(`/documents/${docId}/classification`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document_category }),
+    }),
   listDocuments: (projectId: string) => request<DocumentItem[]>(`/projects/${projectId}/documents`),
   uploadDocument: (projectId: string, file: File, category: string, revision: string) => {
     const form = new FormData();
@@ -58,12 +67,30 @@ export const api = {
     request<{ page_number: number; raw_text: string; page_type: string; extraction_method: string }>(
       `/documents/${docId}/pages/${page}`
     ),
-  runAudit: (projectId: string, pipelines: string[], auditMode: AuditMode = "fast") =>
+  runAudit: (
+    projectId: string,
+    pipelines: string[],
+    auditMode: AuditMode = "fast",
+    asyncExecution: boolean = false
+  ) =>
     request<AuditRun>(`/projects/${projectId}/audits`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pipelines, audit_mode: auditMode, allow_concurrent: true }),
+      body: JSON.stringify({
+        pipelines,
+        audit_mode: auditMode,
+        allow_concurrent: true,
+        async_execution: asyncExecution,
+      }),
     }),
+  getAudit: (auditId: string) => request<AuditRun>(`/audits/${auditId}`),
+  cancelAudit: (auditId: string) =>
+    request<AuditRun>(`/audits/${auditId}/cancel`, { method: "POST" }),
+  getAuditEventsHistory: (auditId: string, afterSeq = 0, projectId?: string) =>
+    request<AuditExecutionEvent[]>(
+      `/audits/${auditId}/events/history?after_seq=${afterSeq}${projectId ? `&project_id=${encodeURIComponent(projectId)}` : ""}`
+    ),
+  getSystemTelemetry: () => request<SystemTelemetry>("/system/telemetry"),
   listProjectAudits: (projectId: string) => request<AuditRun[]>(`/projects/${projectId}/audits`),
   getAgentsRegistry: () => request<AgentSpecItem[]>("/agents/registry"),
   runBenchmarks: () => request<Record<string, unknown>>("/benchmarks/summary"),

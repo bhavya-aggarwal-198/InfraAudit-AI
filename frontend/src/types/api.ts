@@ -19,6 +19,7 @@ export interface DocumentItem {
   page_count: number;
   processing_status: string;
   support_level?: string;
+  understanding_report_json?: string;
   error_message?: string | null;
   created_at: string;
 }
@@ -185,22 +186,94 @@ export interface EvidenceGraphData {
   edges: Array<{ source: string; target: string; relation: string }>;
 }
 
+export type ExecutionStatusState =
+  | "REGISTERED"
+  | "PENDING"
+  | "QUEUED"
+  | "LOADING_MODEL"
+  | "RUNNING"
+  | "WAITING_FOR_EVIDENCE"
+  | "RETRIEVING"
+  | "REFLECTING"
+  | "REANALYSING"
+  | "VERIFYING"
+  | "COMPLETED"
+  | "SKIPPED"
+  | "FAILED"
+  | "CANCELLED"
+  | "HUMAN_REVIEW_REQUIRED";
+
+export interface AuditExecutionEvent {
+  id: string;
+  audit_id: string;
+  project_id: string;
+  sequence_number: number;
+  event_type: string;
+  document_id?: string | null;
+  pipeline_id?: string | null;
+  agent_id?: string | null;
+  agent_execution_id?: string | null;
+  parent_execution_id?: string | null;
+  model_id?: string | null;
+  finding_id?: string | null;
+  previous_status?: string | null;
+  current_status?: string | null;
+  reflection_iteration: number;
+  evidence_refs: Array<Record<string, unknown>>;
+  metadata: Record<string, unknown>;
+  error_detail?: string | null;
+  timestamp: string;
+}
+
+export interface SystemTelemetry {
+  cpu_percent: number;
+  memory_used_mb: number;
+  memory_available_mb: number;
+  memory_total_mb: number;
+  process_rss_mb: number;
+  ollama_rss_mb?: number | null;
+  loaded_models: string[];
+  active_inference_calls: number;
+  timestamp: string;
+}
+
+export interface ModelTelemetryInfo {
+  name: string;
+  provider?: string;
+  role?: string;
+  modality?: string;
+  availability?: string;
+  latency_seconds?: number | null;
+  failure_reason?: string | null;
+  fallback?: string | null;
+  size_bytes?: number;
+  digest?: string | null;
+  recommended_num_ctx?: number;
+  available: boolean;
+  parameter_count?: string | null;
+  execution_status?: string;
+  assigned_agents?: string[];
+  active_agent_id?: string | null;
+  active_document?: string | null;
+  active_pipeline?: string | null;
+  active_task?: string | null;
+  inference_calls?: number;
+  successful_executions?: number;
+  failed_executions?: number;
+  retry_count?: number;
+  total_inference_seconds?: number;
+  mean_latency_seconds?: number | null;
+  last_load_ms?: number | null;
+  input_tokens?: number;
+  output_tokens?: number;
+  tokens_per_second?: number | null;
+}
+
 export interface ModelHealth {
   ollama_reachable: boolean;
   endpoint: string;
   degraded_count?: number;
   unavailable_count?: number;
-  models: Array<{
-    name: string;
-    provider?: string;
-    role?: string;
-    modality?: string;
-    availability?: string;
-    latency_seconds?: number | null;
-    failure_reason?: string | null;
-    fallback?: string | null;
-    size_bytes?: number;
-    available: boolean;
-  }>;
+  models: ModelTelemetryInfo[];
   error?: string | null;
 }

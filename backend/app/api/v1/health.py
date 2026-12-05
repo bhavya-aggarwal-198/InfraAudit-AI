@@ -1,5 +1,9 @@
-"""Health and local model connectivity endpoints."""
+"""Health, live system telemetry, and local model connectivity endpoints."""
 
+from datetime import UTC, datetime
+
+import httpx
+import psutil
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -8,8 +12,14 @@ from sqlalchemy.orm import Session
 from app.agents.registry import get_agent_registry
 from app.core.config import Settings, get_settings
 from app.database.session import get_db_session
-from app.schemas.api import HealthResponse, ModelHealthResponse, ModelInfo
+from app.schemas.api import (
+    HealthResponse,
+    ModelHealthResponse,
+    ModelInfo,
+    SystemTelemetryResponse,
+)
 from app.services.llm.model_registry import get_model_registry
+from app.services.llm.ollama_client import get_active_inference_count
 
 router = APIRouter(tags=["health"])
 
@@ -53,6 +63,51 @@ def models_health(settings: Settings = Depends(get_settings)) -> ModelHealthResp
         models=models,
         degraded_count=degraded,
         unavailable_count=unavail,
+    )
+
+
+@router.get("/system/telemetry", response_model=SystemTelemetryResponse)
+def system_telemetry(settings: Settings = Depends(get_settings)) -> SystemTelemetryResponse:
+    """Return real local workstation CPU, RAM, Ollama RSS, and active loaded model status."""
+    vm = psutil.virtual_memory()
+    proc_rss_mb = psutil.Process().memory_info().rss / (1024 * 1024)
+    cpu_pct = psutil.cpu_percent(interval=0.05)
+
+    ollama_rss_mb: float | None = None
+    try:
+        ollama_bytes = 0
+        for p in psutil.process_iter(["name", "memory_info"]):
+            pname = (p.info.get("name") or "").lower()
+            if "ollama" in pname and p.info.get("memory_info"):
+                ollama_bytes += int(p.info["memory_info"].rss)
+        if ollama_bytes > 0:
+            ollama_rss_mb = round(ollama_bytes / (1024 * 1024), 1)
+    except (psutil.Error, OSError):
+        pass
+
+    loaded_models: list[str] = []
+    try:
+        with httpx.Client(timeout=2.0) as client:
+            ps_resp = client.get(f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/ps")
+            if ps_resp.status_code == 200:
+                loaded_models = [
+                    str(m.get("name", ""))
+                    for m in ps_resp.json().get("models", [])
+                    if m.get("name")
+                ]
+    except (httpx.HTTPError, ValueError):
+        pass
+
+    return SystemTelemetryResponse(
+        cpu_percent=round(cpu_pct, 1),
+        memory_used_mb=round((vm.total - vm.available) / (1024 * 1024), 1),
+        memory_available_mb=round(vm.available / (1024 * 1024), 1),
+        memory_total_mb=round(vm.total / (1024 * 1024), 1),
+        process_rss_mb=round(proc_rss_mb, 1),
+        ollama_rss_mb=ollama_rss_mb,
+        loaded_models=loaded_models,
+        active_inference_calls=get_active_inference_count(),
+        timestamp=datetime.now(UTC),
     )
 
 

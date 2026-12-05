@@ -12,7 +12,7 @@ from app.database.session import get_db_session
 from app.models.orm import DocumentORM
 from app.pipelines.ingestion import ingest_document
 from app.repositories import audit_repo
-from app.schemas.api import DocumentPageRead, DocumentRead
+from app.schemas.api import DocumentCategoryUpdate, DocumentPageRead, DocumentRead
 from app.schemas.common import DocumentCategory
 from app.services.extraction.drawing_analyzer import render_page_png
 
@@ -90,3 +90,27 @@ def get_document_page_image(
         finally:
             pdf_doc.close()
     return FileResponse(path=str(img_path), media_type="image/png", filename=img_path.name)
+
+
+@router.get("/documents/{document_id}/file")
+def get_document_raw_file(
+    document_id: str,
+    session: Session = Depends(get_db_session),
+) -> FileResponse:
+    """Serve stored PDF/document bytes cleanly for PDF.js rendering."""
+    doc = session.get(DocumentORM, document_id)
+    if doc is None:
+        raise NotFoundError(f"Document '{document_id}' not found.")
+    media = "application/pdf" if doc.file_extension == ".pdf" else "application/octet-stream"
+    return FileResponse(path=doc.storage_path, media_type=media, filename=doc.original_filename)
+
+
+@router.patch("/documents/{document_id}/classification", response_model=DocumentRead)
+def override_document_classification(
+    document_id: str,
+    payload: DocumentCategoryUpdate,
+    session: Session = Depends(get_db_session),
+) -> DocumentRead:
+    """Allow appraisal officer to manually override document classification when UNCLASSIFIED."""
+    doc = audit_repo.update_document_category(session, document_id, payload.document_category)
+    return DocumentRead.model_validate(doc)

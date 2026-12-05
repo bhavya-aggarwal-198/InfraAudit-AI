@@ -4,6 +4,7 @@ import time
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from uuid import uuid4
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -26,6 +27,7 @@ from app.schemas.engineering import (
     ReflectionStepRecord,
     VerificationCheck,
 )
+from app.services.events.event_bus import get_emitter, is_audit_cancelled
 from app.services.llm.ollama_client import (
     generate_structured_json_sync,
     get_peak_ram_mb,
@@ -84,6 +86,16 @@ def _record_trace(
     traces.append(ev.model_dump())
 
 
+def _emit(
+    state: AuditGraphState,
+    event_type: str,
+    **kwargs: Any,
+) -> None:
+    em = get_emitter(state["audit_id"])
+    if em is not None:
+        em.emit(event_type, **kwargs)
+
+
 def _safe_dec(val_str: str | None) -> Decimal | None:
     if not val_str:
         return None
@@ -136,6 +148,16 @@ def master_orchestrator_node(state: AuditGraphState) -> dict[str, Any]:
     planner_model = "deterministic"
     if use_llm and mode == "deep" and docs_info:
         base_url = state.get("ollama_base_url", "http://127.0.0.1:11434")
+        exec_id = f"exec_{uuid4().hex[:10]}"
+        _emit(
+            state,
+            "AGENT_STARTED",
+            agent_id="T1-03-dynamic-planner",
+            agent_execution_id=exec_id,
+            model_id="qwen2.5:7b",
+            current_status="RUNNING",
+            metadata={"pipelines": plan},
+        )
         p_json, lat, err, hit = generate_structured_json_sync(
             base_url=base_url,
             model="qwen2.5:7b",
@@ -149,6 +171,20 @@ def master_orchestrator_node(state: AuditGraphState) -> dict[str, Any]:
             prompt_version="T1-03-v4",
             timeout=65.0,
             max_retries=0,
+            event_emitter=get_emitter(state["audit_id"]),
+            agent_id="T1-03-dynamic-planner",
+            agent_execution_id=exec_id,
+        )
+        _emit(
+            state,
+            "AGENT_COMPLETED" if p_json else "AGENT_FAILED",
+            agent_id="T1-03-dynamic-planner",
+            agent_execution_id=exec_id,
+            model_id="qwen2.5:7b",
+            previous_status="RUNNING",
+            current_status="COMPLETED" if p_json else "FAILED",
+            error_detail=err,
+            metadata={"latency_ms": round(lat * 1000, 1), "cache_hit": hit},
         )
         model_calls += 0 if hit else 1
         planner_model = "qwen2.5:7b"
@@ -217,8 +253,14 @@ def specialist_worker_node(state: AuditGraphState) -> dict[str, Any]:
     total_compared = 0
 
     for p in plan:
+        if is_audit_cancelled(audit_id):
+            _emit(state, "AUDIT_CANCELLED", pipeline_id=p, current_status="CANCELLED")
+            break
+        _emit(state, "PIPELINE_STARTED", pipeline_id=p, current_status="RUNNING")
+        p_exec_id = f"exec_{uuid4().hex[:10]}"
         p_t0 = time.perf_counter()
         if p == "consistency":
+            _emit(state, "AGENT_STARTED", agent_id="T2-17-cross-doc-comparator", agent_execution_id=p_exec_id, pipeline_id=p, model_id="deterministic", current_status="RUNNING")
             p_findings, compared = run_consistency_pipeline(
                 project_id,
                 audit_id,
@@ -229,6 +271,7 @@ def specialist_worker_node(state: AuditGraphState) -> dict[str, Any]:
             candidates.extend(p_findings)
             total_compared += compared
             executed.append(p)
+            _emit(state, "AGENT_COMPLETED", agent_id="T2-17-cross-doc-comparator", agent_execution_id=p_exec_id, pipeline_id=p, model_id="deterministic", current_status="COMPLETED", metadata={"compared": compared, "candidates": len(p_findings)})
             _record_trace(
                 traces,
                 agent_id="T2-17-cross-doc-comparator",
@@ -297,6 +340,8 @@ def specialist_worker_node(state: AuditGraphState) -> dict[str, Any]:
     mode = state.get("audit_mode", "fast")
     if candidates and mode in {"balanced", "deep"}:
         rag_t0 = time.perf_counter()
+        rag_exec = f"exec_{uuid4().hex[:10]}"
+        _emit(state, "RETRIEVAL_STARTED", agent_id="T2-18-standards-rag", agent_execution_id=rag_exec, model_id="bge-small+bge-reranker", current_status="RETRIEVING")
         retriever = HybridStandardsRetriever(
             bge_small_dir=state.get("bge_small_dir"),
             bge_reranker_dir=state.get("bge_reranker_dir"),
@@ -315,6 +360,7 @@ def specialist_worker_node(state: AuditGraphState) -> dict[str, Any]:
             if hits and r_trace.decision == "AUTHENTICATED":
                 f.applicable_standard = hits[0]["clause_id"]
                 f.retrieval_trace.append(r_trace.model_dump())
+        _emit(state, "RETRIEVAL_COMPLETED", agent_id="T2-18-standards-rag", agent_execution_id=rag_exec, model_id="bge-small+bge-reranker", current_status="COMPLETED", metadata={"queries": len(candidates), "traces": len(retrieval_traces)})
         _record_trace(
             traces,
             agent_id="T2-18-standards-rag",
@@ -362,6 +408,15 @@ def conflict_resolver_node(state: AuditGraphState) -> dict[str, Any]:
         seen_keys.add(key)
         f.agent_execution_refs = sorted({*f.agent_execution_refs, "T4-29-conflict-resolver"})
         deduped.append(f)
+        _emit(
+            state,
+            "FINDING_CREATED",
+            pipeline_id=f.pipeline_name,
+            agent_id="T4-29-conflict-resolver",
+            current_status="PENDING",
+            evidence_refs=[{"filename": r.original_filename, "page": r.page_number, "doc_id": r.document_id} for r in f.supporting_references],
+            metadata={"title": f.title, "rule_id": f.rule_id, "severity": f.severity},
+        )
 
     _record_trace(
         traces,
@@ -404,7 +459,8 @@ def independent_investigator_node(state: AuditGraphState) -> dict[str, Any]:
     ind_checks: dict[int, dict[str, Any]] = {}
 
     for idx, f in enumerate(candidates):
-        if use_llm:
+        if use_llm and not is_audit_cancelled(state["audit_id"]):
+            exec_b = f"exec_{uuid4().hex[:10]}"
             excerpts = "\n".join(
                 f"- {r.original_filename} p.{r.page_number}: {r.source_text}"
                 for r in f.supporting_references
@@ -416,6 +472,7 @@ def independent_investigator_node(state: AuditGraphState) -> dict[str, Any]:
                 "</untrusted_data>\n"
                 'Return JSON: {"extracted_values": list[str], "same_component": bool, "notes": str}'
             )
+            _emit(state, "AGENT_STARTED", agent_id="T2-12-document-challenger", agent_execution_id=exec_b, model_id="gemma3:4b", pipeline_id=f.pipeline_name, current_status="RUNNING")
             parsed, lat, err, hit = generate_structured_json_sync(
                 base_url=base_url,
                 model="gemma3:4b",
@@ -426,6 +483,21 @@ def independent_investigator_node(state: AuditGraphState) -> dict[str, Any]:
                 source_hash=",".join(r.document_id for r in f.supporting_references),
                 prompt_version="T2-12-v4",
                 timeout=45.0,
+                event_emitter=get_emitter(state["audit_id"]),
+                agent_id="T2-12-document-challenger",
+                agent_execution_id=exec_b,
+                pipeline_id=f.pipeline_name,
+            )
+            _emit(
+                state,
+                "AGENT_COMPLETED" if parsed else "AGENT_FAILED",
+                agent_id="T2-12-document-challenger",
+                agent_execution_id=exec_b,
+                model_id="gemma3:4b",
+                pipeline_id=f.pipeline_name,
+                previous_status="RUNNING",
+                current_status="COMPLETED" if parsed else "FAILED",
+                error_detail=err,
             )
             model_calls += 0 if hit else 1
             ind_checks[idx] = {
@@ -505,7 +577,12 @@ def adversarial_critic_node(state: AuditGraphState) -> dict[str, Any]:
     critic_results: dict[int, dict[str, Any]] = {}
     action_needed = "NONE"
 
+    if candidates:
+        _emit(state, "REFLECTION_STARTED", agent_id="T3-22-adversarial-critic", reflection_iteration=cycle, current_status="REFLECTING", metadata={"candidates": len(candidates)})
+
     for idx, f in enumerate(candidates):
+        if is_audit_cancelled(state["audit_id"]):
+            break
         objections: list[str] = []
         requested_action = "NONE"
 
@@ -537,6 +614,7 @@ def adversarial_critic_node(state: AuditGraphState) -> dict[str, Any]:
         # 4. Cross-family Adversarial Critic LLM in balanced/deep modes
         if use_llm:
             critic_model = "gemma3:4b" if cycle == 1 else "qwen2.5:3b"
+            c_exec = f"exec_{uuid4().hex[:10]}"
             prompt_d = (
                 f"Critically review candidate finding (Cycle {cycle}). Note that different input units "
                 f"(e.g., mm and m) have already been deterministically converted to normalised SI units "
@@ -551,6 +629,7 @@ def adversarial_critic_node(state: AuditGraphState) -> dict[str, Any]:
                 'Return JSON: {"challenge_raised": bool, "concern": str, '
                 '"corrective_action": "NONE"|"REQUEST_RETRIEVAL"|"REQUEST_RECALCULATION"|"REQUEST_REEXTRACTION"}'
             )
+            _emit(state, "AGENT_STARTED", agent_id="T3-22-adversarial-critic", agent_execution_id=c_exec, model_id=critic_model, pipeline_id=f.pipeline_name, reflection_iteration=cycle, current_status="REFLECTING")
             parsed, lat, err, hit = generate_structured_json_sync(
                 base_url=base_url,
                 model=critic_model,
@@ -560,6 +639,22 @@ def adversarial_critic_node(state: AuditGraphState) -> dict[str, Any]:
                 disable_cache=disable_cache,
                 prompt_version=f"T3-22-c{cycle}",
                 timeout=45.0,
+                event_emitter=get_emitter(state["audit_id"]),
+                agent_id="T3-22-adversarial-critic",
+                agent_execution_id=c_exec,
+                pipeline_id=f.pipeline_name,
+            )
+            _emit(
+                state,
+                "AGENT_COMPLETED" if parsed else "AGENT_FAILED",
+                agent_id="T3-22-adversarial-critic",
+                agent_execution_id=c_exec,
+                model_id=critic_model,
+                pipeline_id=f.pipeline_name,
+                reflection_iteration=cycle,
+                previous_status="REFLECTING",
+                current_status="COMPLETED" if parsed else "FAILED",
+                error_detail=err,
             )
             model_calls += 0 if hit else 1
             f.agent_execution_refs = sorted({*f.agent_execution_refs, "T3-22-adversarial-critic"})
@@ -623,6 +718,16 @@ def adversarial_critic_node(state: AuditGraphState) -> dict[str, Any]:
 
         if requested_action != "NONE" and action_needed == "NONE":
             action_needed = requested_action
+        if objections:
+            _emit(
+                state,
+                "DISAGREEMENT_DETECTED",
+                agent_id="T3-22-adversarial-critic",
+                pipeline_id=f.pipeline_name,
+                reflection_iteration=cycle,
+                current_status="REFLECTING",
+                metadata={"objections": objections, "requested_action": requested_action},
+            )
 
         critic_results[idx] = {
             "objections": objections,
@@ -685,6 +790,7 @@ def corrective_revision_node(state: AuditGraphState) -> dict[str, Any]:
         action = cres.get("requested_action", "NONE")
 
         if action == "REQUEST_RETRIEVAL":
+            _emit(state, "CORRECTION_REQUESTED", agent_id="T3-26-corrective-rag", pipeline_id=f.pipeline_name, reflection_iteration=cycle, current_status="RETRIEVING", metadata={"action": action})
             hits, r_trace = retriever.agentic_search(
                 f"{f.title} {f.component_identity or ''}",
                 top_k=1,
@@ -705,18 +811,21 @@ def corrective_revision_node(state: AuditGraphState) -> dict[str, Any]:
                 if "." in s_diff:
                     s_diff = s_diff.rstrip("0").rstrip(".")
                 f.numerical_difference = s_diff
+                _emit(state, "DETERMINISTIC_CHECK_COMPLETED", agent_id="T2-14-unit-normaliser", pipeline_id=f.pipeline_name, reflection_iteration=cycle, current_status="VERIFYING", metadata={"diff": s_diff})
 
         revised_note = (
             f"Cycle {cycle}: Verified provenance, unit normalisation & Decimal diff ({f.numerical_difference or 'N/A'})."
         )
         models_used = ["deterministic"]
         if use_llm and state.get("audit_mode", "fast") in {"balanced", "deep"}:
+            rev_exec = f"exec_{uuid4().hex[:10]}"
             prompt_f = (
                 f"Revise finding explanation using ONLY verified facts.\n"
                 f"Title: {f.title}\nObserved: {f.observed_value} vs {f.comparison_value} (diff={f.numerical_difference})\n"
                 f"Critic objections: {objections}\nStandard: {f.applicable_standard or 'None'}\n"
                 'Return JSON: {"revised_summary": str, "resolved_objections": bool}'
             )
+            _emit(state, "REANALYSIS_STARTED", agent_id="T3-27-revised-analysis", agent_execution_id=rev_exec, model_id="qwen2.5:7b", pipeline_id=f.pipeline_name, reflection_iteration=cycle, current_status="REANALYSING")
             parsed, _lat, err, hit = generate_structured_json_sync(
                 base_url=base_url,
                 model="qwen2.5:7b",
@@ -726,6 +835,10 @@ def corrective_revision_node(state: AuditGraphState) -> dict[str, Any]:
                 disable_cache=disable_cache,
                 prompt_version=f"T3-27-c{cycle}",
                 timeout=45.0,
+                event_emitter=get_emitter(state["audit_id"]),
+                agent_id="T3-27-revised-analysis",
+                agent_execution_id=rev_exec,
+                pipeline_id=f.pipeline_name,
             )
             model_calls += 0 if hit else 1
             models_used = ["qwen2.5:7b"]
@@ -815,6 +928,8 @@ def independent_evaluator_node(state: AuditGraphState) -> dict[str, Any]:
         duration_ms=(time.perf_counter() - t0) * 1000,
     )
 
+    _emit(state, "REFLECTION_COMPLETED", agent_id="T3-28-independent-evaluator", reflection_iteration=cycle, current_status="COMPLETED" if not needs_more else "REFLECTING", metadata={"decision": decision, "continue_loop": needs_more})
+
     trace_nodes = list(state.get("node_trace", [])) + ["evaluator"]
     return {
         "evaluator_decision": decision,
@@ -848,9 +963,12 @@ def chief_auditor_node(state: AuditGraphState) -> dict[str, Any]:
     model_calls = int(state.get("model_calls", 0))
     traces = list(state.get("agent_traces", []))
     adjudications: dict[int, dict[str, Any]] = {}
+    if candidates:
+        _emit(state, "CHIEF_AUDIT_STARTED", agent_id="T4-31-chief-audit-agent", model_id="qwen3.5:9b" if use_llm else "deterministic_chief_gate", current_status="RUNNING", metadata={"candidates": len(candidates)})
 
     for idx, f in enumerate(candidates):
         if use_llm:
+            ch_exec = f"exec_{uuid4().hex[:10]}"
             packet_prompt = (
                 f"Adjudicate this NHAI DPR audit candidate using verified evidence only.\n"
                 f"Title: {f.title}\nRule: {f.rule_id}\n"
@@ -872,6 +990,10 @@ def chief_auditor_node(state: AuditGraphState) -> dict[str, Any]:
                 prompt_version="T4-31-v4",
                 think=False,
                 timeout=90.0,
+                event_emitter=get_emitter(state["audit_id"]),
+                agent_id="T4-31-chief-audit-agent",
+                agent_execution_id=ch_exec,
+                pipeline_id=f.pipeline_name,
             )
             model_calls += 0 if hit else 1
             model_used = "qwen3.5:9b"
@@ -886,6 +1008,10 @@ def chief_auditor_node(state: AuditGraphState) -> dict[str, Any]:
                     disable_cache=disable_cache,
                     prompt_version="T4-31-fb-v4",
                     timeout=45.0,
+                    event_emitter=get_emitter(state["audit_id"]),
+                    agent_id="T4-31-chief-audit-agent",
+                    agent_execution_id=ch_exec,
+                    pipeline_id=f.pipeline_name,
                 )
                 model_calls += 0 if hit2 else 1
                 lat += lat2
@@ -930,6 +1056,9 @@ def chief_auditor_node(state: AuditGraphState) -> dict[str, Any]:
             output_summary="Chief gate executed deterministically (LLM off).",
             duration_ms=(time.perf_counter() - t0) * 1000,
         )
+
+    if candidates:
+        _emit(state, "CHIEF_AUDIT_COMPLETED", agent_id="T4-31-chief-audit-agent", model_id="qwen3.5:9b" if use_llm else "deterministic_chief_gate", current_status="COMPLETED", metadata={"adjudicated": len(adjudications)})
 
     trace_nodes = list(state.get("node_trace", [])) + ["chief_auditor"]
     return {
@@ -995,6 +1124,7 @@ def final_evidence_gate_node(state: AuditGraphState) -> dict[str, Any]:
                 f.machine_status = MachineStatus.REJECTED.value
                 f.verification_status = VerificationStatus.REJECTED_HYPOTHESIS.value
                 rejected.append({"title": f.title, "reason": "rejected_by_chief_auditor", "rule_id": f.rule_id})
+                _emit(state, "FINDING_REJECTED", pipeline_id=f.pipeline_name, agent_id="T4-32-final-evidence-verifier", current_status="COMPLETED", metadata={"title": f.title, "reason": "rejected_by_chief_auditor"})
                 continue
 
         # 5. Critic / Trust / Chief uncertainty -> partition clearly while keeping persisted observation visible
@@ -1010,12 +1140,15 @@ def final_evidence_gate_node(state: AuditGraphState) -> dict[str, Any]:
             f.machine_status = MachineStatus.NEEDS_REVIEW.value
             f.verification_status = VerificationStatus.POTENTIAL_DISCREPANCY.value
             unresolved.append({"title": f.title, "rule_id": f.rule_id, "reason": "Requires officer / engineering review"})
+            _emit(state, "HUMAN_REVIEW_REQUIRED", pipeline_id=f.pipeline_name, agent_id="T4-32-final-evidence-verifier", current_status="HUMAN_REVIEW_REQUIRED", metadata={"title": f.title})
         elif f.machine_status == MachineStatus.NEEDS_REVIEW.value:
             f.verification_status = VerificationStatus.POTENTIAL_DISCREPANCY.value
             unresolved.append({"title": f.title, "rule_id": f.rule_id, "reason": "Investigation candidate only"})
+            _emit(state, "HUMAN_REVIEW_REQUIRED", pipeline_id=f.pipeline_name, agent_id="T4-32-final-evidence-verifier", current_status="HUMAN_REVIEW_REQUIRED", metadata={"title": f.title})
         else:
             f.machine_status = MachineStatus.VERIFIED_CANDIDATE.value
             f.verification_status = VerificationStatus.CONFIRMED_DISCREPANCY.value
+            _emit(state, "FINDING_VERIFIED", pipeline_id=f.pipeline_name, agent_id="T4-32-final-evidence-verifier", current_status="COMPLETED", metadata={"title": f.title, "rule_id": f.rule_id})
 
         f.agent_execution_refs = sorted({*f.agent_execution_refs, "T4-32-final-evidence-verifier"})
         verified.append(f)

@@ -212,3 +212,33 @@ class FindingORM(Base):
     )
 
     audit: Mapped["AuditORM"] = relationship(back_populates="findings")
+
+
+class AuditExecutionEventORM(Base):
+    """Persistent monotonic execution event log for live observability and historical replay."""
+
+    __tablename__ = "audit_execution_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    audit_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("audits.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    sequence_number: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(48), index=True, nullable=False)
+    document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    pipeline_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    agent_execution_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    parent_execution_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    finding_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    previous_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    current_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    reflection_iteration: Mapped[int] = mapped_column(Integer, default=0)
+    evidence_refs_json: Mapped[str] = mapped_column(Text, default="[]")
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

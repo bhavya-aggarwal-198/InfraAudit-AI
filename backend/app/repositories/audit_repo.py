@@ -1,16 +1,19 @@
 """Repository and orchestration helpers for projects, documents, audits, and findings."""
 
 import json
+import threading
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.exceptions import AuditConflictError, NotFoundError
+from app.core.exceptions import AuditConflictError, InfraAuditError, NotFoundError
+from app.database.session import get_engine
 from app.models.orm import (
     AuditORM,
     DocumentORM,
@@ -45,6 +48,7 @@ from app.schemas.engineering import (
     FindingCreate,
     VerificationCheck,
 )
+from app.services.events.event_bus import get_or_create_emitter, is_audit_cancelled
 from app.services.llm.model_registry import get_model_registry
 from app.services.validation.canary import run_canary_self_test
 from app.services.validation.trust_gate import evaluate_trust_gate
@@ -208,6 +212,27 @@ def list_project_documents(session: Session, project_id: str) -> list[DocumentOR
     return list(session.execute(stmt).scalars().all())
 
 
+def update_document_category(
+    session: Session,
+    document_id: str,
+    document_category: str,
+) -> DocumentORM:
+    doc = session.get(DocumentORM, document_id)
+    if doc is None:
+        raise NotFoundError(f"Document '{document_id}' not found.")
+    doc.document_category = document_category
+    try:
+        report = json.loads(doc.understanding_report_json or "{}")
+    except json.JSONDecodeError:
+        report = {}
+    report["manual_classification_override"] = document_category
+    report["detected_category"] = document_category
+    doc.understanding_report_json = json.dumps(report, ensure_ascii=False)
+    session.commit()
+    session.refresh(doc)
+    return doc
+
+
 def get_document_page(
     session: Session, document_id: str, page_number: int
 ) -> DocumentPageRead:
@@ -333,7 +358,186 @@ def run_project_audit(
         started_at=_utcnow(),
     )
     session.add(audit)
-    session.flush()
+    session.commit()
+    session.refresh(audit)
+    return _execute_audit_body(
+        session=session,
+        audit=audit,
+        project_id=project_id,
+        pipelines=pipelines,
+        docs=docs,
+        active_docs=active_docs,
+        unsupported_active=unsupported_active,
+        processed_docs=processed_docs,
+        mode=mode,
+        effective_use_llm=effective_use_llm,
+        mode_cfg=mode_cfg,
+        disable_cache=disable_cache,
+    )
+
+
+def start_background_audit(
+    session: Session,
+    project_id: str,
+    pipelines: list[str],
+    allow_concurrent: bool = False,
+    audit_mode: str = "fast",
+    use_llm: bool | None = None,
+    disable_cache: bool = False,
+) -> AuditRead:
+    """Create a QUEUED audit record and execute the multi-agent graph asynchronously in a worker thread."""
+    from app.core.rules_config import get_rules_config
+
+    get_project_or_404(session, project_id)
+    settings = get_settings()
+    mode = str(audit_mode).lower()
+
+    if not allow_concurrent:
+        active_stmt = select(AuditORM).where(
+            AuditORM.project_id == project_id,
+            AuditORM.status.in_(["QUEUED", "RUNNING"]),
+        )
+        active = session.execute(active_stmt).scalar_one_or_none()
+        if active is not None:
+            raise AuditConflictError(
+                f"Audit '{active.id}' is already {active.status} for project '{project_id}'."
+            )
+
+    docs = list_project_documents(session, project_id)
+    by_cat: dict[str, list[DocumentORM]] = {}
+    for d in docs:
+        by_cat.setdefault(d.document_category, []).append(d)
+    active_docs: list[DocumentORM] = []
+    for cat_docs in by_cat.values():
+        if len({d.revision for d in cat_docs}) > 1:
+            active_docs.append(cat_docs[0])
+        else:
+            active_docs.extend(cat_docs)
+
+    processed_docs = [
+        d for d in active_docs if d.processing_status == "PROCESSED" and d.support_level != "UNSUPPORTED"
+    ]
+    rules_cfg = get_rules_config()
+    mode_cfg = rules_cfg.get("audit_modes", {}).get(mode, {})
+    registry = get_model_registry()
+    reg_entries = registry.refresh_availability(settings)
+    ollama_ready = any(e["provider"] == "ollama" and e["availability"] == "AVAILABLE" for e in reg_entries)
+    effective_use_llm = (
+        bool(use_llm)
+        if use_llm is not None
+        else (bool(mode_cfg.get("use_llm_default", False)) and ollama_ready)
+    )
+
+    audit = AuditORM(
+        id=str(uuid4()),
+        project_id=project_id,
+        status=AuditStatus.QUEUED.value,
+        audit_mode=mode,
+        pipelines_requested=json.dumps(pipelines),
+        documents_reviewed=len(processed_docs),
+        config_version=rules_cfg.get("config_version", "2.0.0"),
+        code_commit=_get_git_commit(),
+        model_versions_json=json.dumps({"extraction": "pymupdf+docling+rapidocr", "llm_enabled": effective_use_llm, "audit_mode": mode}),
+        cache_keys_json=json.dumps([d.sha256_hash[:12] for d in processed_docs]),
+        started_at=_utcnow(),
+    )
+    session.add(audit)
+    session.commit()
+    session.refresh(audit)
+    audit_id = audit.id
+    out = orm_to_audit_read(audit)
+
+    def _worker() -> None:
+        engine = get_engine()
+        with Session(engine) as bg_session:
+            bg_audit = bg_session.get(AuditORM, audit_id)
+            if bg_audit is None or bg_audit.status == AuditStatus.CANCELLED.value:
+                return
+            bg_audit.status = AuditStatus.RUNNING.value
+            bg_session.commit()
+            bg_docs = list_project_documents(bg_session, project_id)
+            bg_by_cat: dict[str, list[DocumentORM]] = {}
+            for d in bg_docs:
+                bg_by_cat.setdefault(d.document_category, []).append(d)
+            bg_active: list[DocumentORM] = []
+            for cd in bg_by_cat.values():
+                if len({d.revision for d in cd}) > 1:
+                    bg_active.append(cd[0])
+                else:
+                    bg_active.extend(cd)
+            bg_unsup = [d for d in bg_active if d.support_level == "UNSUPPORTED"]
+            bg_proc = [d for d in bg_active if d.processing_status == "PROCESSED" and d.support_level != "UNSUPPORTED"]
+            try:
+                _execute_audit_body(
+                    session=bg_session,
+                    audit=bg_audit,
+                    project_id=project_id,
+                    pipelines=pipelines,
+                    docs=bg_docs,
+                    active_docs=bg_active,
+                    unsupported_active=bg_unsup,
+                    processed_docs=bg_proc,
+                    mode=mode,
+                    effective_use_llm=effective_use_llm,
+                    mode_cfg=mode_cfg,
+                    disable_cache=disable_cache,
+                )
+            except (SQLAlchemyError, InfraAuditError, OSError, RuntimeError, ValueError) as exc:
+                import logging
+
+                logging.getLogger(__name__).exception("Background audit worker failed for %s", audit_id)
+                if bg_audit.status not in {AuditStatus.FAILED.value, AuditStatus.CANCELLED.value}:
+                    bg_audit.status = AuditStatus.FAILED.value
+                    bg_audit.error_message = str(exc)
+                    bg_audit.completed_at = _utcnow()
+                    bg_session.commit()
+
+    t = threading.Thread(target=_worker, name=f"audit-worker-{audit_id[:8]}", daemon=True)
+    t.start()
+    return out
+
+
+def _execute_audit_body(
+    *,
+    session: Session,
+    audit: AuditORM,
+    project_id: str,
+    pipelines: list[str],
+    docs: list[DocumentORM],
+    active_docs: list[DocumentORM],
+    unsupported_active: list[DocumentORM],
+    processed_docs: list[DocumentORM],
+    mode: str,
+    effective_use_llm: bool,
+    mode_cfg: dict,
+    disable_cache: bool,
+) -> AuditRead:
+    settings = get_settings()
+    emitter = get_or_create_emitter(audit.id, project_id)
+    emitter.emit(
+        "AUDIT_STARTED",
+        current_status="RUNNING",
+        metadata={"audit_mode": mode, "pipelines": pipelines, "documents": len(active_docs)},
+    )
+    for d in active_docs:
+        emitter.emit(
+            "DOCUMENT_REGISTERED",
+            document_id=d.id,
+            current_status="COMPLETED",
+            metadata={"filename": d.original_filename, "revision": d.revision, "pages": d.page_count},
+        )
+        emitter.emit(
+            "DOCUMENT_CLASSIFIED",
+            document_id=d.id,
+            current_status="COMPLETED",
+            metadata={"category": d.document_category, "support_level": d.support_level},
+        )
+        emitter.emit(
+            "EXTRACTION_COMPLETED",
+            document_id=d.id,
+            current_status="COMPLETED" if d.support_level != "UNSUPPORTED" else "SKIPPED",
+            metadata={"page_count": d.page_count, "support_level": d.support_level},
+        )
 
     try:
         supported_doc_ids = {d.id for d in processed_docs}
@@ -648,21 +852,30 @@ def run_project_audit(
         audit.rejected_findings_json = json.dumps(rejected_list, ensure_ascii=False)
         audit.peak_ram_mb = float(result_state.get("peak_ram_mb", 0.0))
         audit.model_calls = int(result_state.get("model_calls", 0))
-        if total_compared == 0 and len(deduped_findings) == 0:
+        if is_audit_cancelled(audit.id):
+            audit.status = AuditStatus.CANCELLED.value
+            emitter.emit("AUDIT_CANCELLED", current_status="CANCELLED")
+        elif total_compared == 0 and len(deduped_findings) == 0:
             audit.status = AuditStatus.INCONCLUSIVE.value
+            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": 0})
         elif trust_report.has_suspect_sources:
             audit.status = AuditStatus.COMPLETED_WITH_LIMITATIONS.value
+            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": len(deduped_findings)})
         elif len(deduped_findings) > 0:
             audit.status = AuditStatus.COMPLETED_WITH_FINDINGS.value
+            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": len(deduped_findings)})
         elif skipped:
             audit.status = AuditStatus.COMPLETED_WITH_LIMITATIONS.value
+            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": len(deduped_findings)})
         else:
             audit.status = AuditStatus.COMPLETED.value
+            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": 0})
         audit.completed_at = _utcnow()
         session.commit()
         session.refresh(audit)
         return orm_to_audit_read(audit)
     except Exception as exc:
+        emitter.emit("AUDIT_FAILED", current_status="FAILED", error_detail=str(exc))
         audit.status = AuditStatus.FAILED.value
         audit.error_message = str(exc)
         audit.completed_at = _utcnow()
@@ -695,6 +908,8 @@ def cancel_audit(session: Session, audit_id: str) -> AuditRead:
         audit.completed_at = _utcnow()
         session.commit()
         session.refresh(audit)
+        emitter = get_or_create_emitter(audit.id, audit.project_id)
+        emitter.emit("AUDIT_CANCELLED", current_status="CANCELLED")
     return orm_to_audit_read(audit)
 
 
