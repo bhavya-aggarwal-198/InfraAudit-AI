@@ -2,7 +2,7 @@
 
 **Evidence-first infrastructure intelligence for NHAI DPR review**
 
-[![NHAI Hackathon 7.0](https://img.shields.io/badge/NHAI-Hackathon%207.0-blue)](https://nhai.gov.in/)
+[![NHAI Hackathon 8.0](https://img.shields.io/badge/NHAI-Hackathon%208.0-blue)](https://nhai.gov.in/)
 [![Architecture](https://img.shields.io/badge/Architecture-Multi--Agent-indigo)](#architecture)
 [![Inference](https://img.shields.io/badge/Inference-Local%20Ollama-green)](#model-cascade)
 [![Verification](https://img.shields.io/badge/Verification-Measured-orange)](#verified-results)
@@ -229,7 +229,7 @@ Do not run private PDF audit results against a public deployment without authori
 
 ## Team
 
-**High 5 Bits** — NHAI Hackathon 7.0
+**High 5 Bits** — NHAI Hackathon 8.0
 
 | Member | Role |
 |---|---|
@@ -241,7 +241,7 @@ Do not run private PDF audit results against a public deployment without authori
 ## Contact and project
 
 - Repository: <https://github.com/bhavya-aggarwal-198/InfraAudit-AI>
-- Hackathon: NHAI Hackathon 7.0
+- Hackathon: NHAI Hackathon 8.0
 - Location: Local-first infrastructure engineering audit prototype
 
 > If a PDF cannot be meaningfully audited, the defensible response is `UNSUPPORTED`, `PARTIAL` or `FAILED` with diagnostics—not a fabricated clean report.
