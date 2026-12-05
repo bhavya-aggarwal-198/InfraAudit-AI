@@ -1,0 +1,13 @@
+{
+  "http": 201,
+  "wall_s": 6.752,
+  "id": "ba66a397-96d9-4a24-b657-41a69281660a",
+  "status": "PARTIAL",
+  "findings_count": 13,
+  "unresolved_findings_count": 4,
+  "facts_compared": 1142,
+  "model_calls": 0,
+  "peak_ram_mb": 10355.3,
+  "coverage_status": "DISCREPANCIES_VERIFIED",
+  "unsupported_checks": []
+}

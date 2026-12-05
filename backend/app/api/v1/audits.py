@@ -16,6 +16,8 @@ from app.services.events.event_bus import list_audit_events
 router = APIRouter(tags=["audits"])
 
 _TERMINAL_STATUSES = {
+    "AUDITED",
+    "UNSUPPORTED",
     "COMPLETED",
     "COMPLETED_WITH_FINDINGS",
     "COMPLETED_WITH_LIMITATIONS",

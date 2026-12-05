@@ -700,3 +700,31 @@ def test_five_tcs_candidates_merge_schedule_title_and_dimension_sources() -> Non
         assert len({ref.document_id for ref in finding.supporting_references}) >= 2
         assert any(check.passed for check in finding.verification_checks)
 
+
+def test_internal_tcs_widths_are_not_compared_across_left_right_or_general_scopes() -> None:
+    def fact(eid: str, val: str, section: str, qtype: QuantityType) -> EngineeringFactRead:
+        ref = SourceReference(
+            document_id="d_scope",
+            original_filename="synthetic_drawing.pdf",
+            page_number=19,
+            section=section,
+            source_text=val,
+            extraction_method="synthetic_drawing",
+            table_or_drawing_id="SYN-TCS",
+        )
+        return EngineeringFactRead(
+            id=f"f_{eid}", project_id="p1", document_id="d_scope", entity_id=eid,
+            entity_type=EntityType.TCS, entity_name=f"TCS-13A ({qtype.value})",
+            structure_code="TCS-13A", quantity_type=qtype,
+            original_value=val, original_unit="mm",
+            normalised_value=Decimal(val) / Decimal(1000), normalised_unit="m",
+            source_reference=ref,
+        )
+
+    facts = [
+        fact("left", "7000", "TCS-13A (main_carriageway / LEFT)", QuantityType.CARRIAGEWAY_WIDTH),
+        fact("general", "10000", "TCS-13A (main_carriageway / GENERAL)", QuantityType.CARRIAGEWAY_WIDTH),
+    ]
+    findings, _ = run_consistency_pipeline("p1", "a1", facts)
+    assert findings == []
+

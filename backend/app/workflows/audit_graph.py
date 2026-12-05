@@ -34,7 +34,7 @@ from app.services.llm.ollama_client import (
     reset_peak_ram_tracker,
     sample_memory_mb,
 )
-from app.services.rag.standards_store import HybridStandardsRetriever
+from app.services.rag.standards_store import get_cached_retriever
 from app.workflows.state import AuditGraphState
 
 SUPPORTED_PIPELINES = {
@@ -104,6 +104,37 @@ def _safe_dec(val_str: str | None) -> Decimal | None:
         return Decimal(tok)
     except (InvalidOperation, ValueError, IndexError):
         return None
+
+
+def _llm_candidate_needed(f: FindingCreate) -> bool:
+    """Return whether a candidate can benefit from semantic/model verification."""
+    if f.pipeline_name in {"anomaly", "completeness", "vision"}:
+        return False
+    if f.pipeline_name not in {"consistency", "geometry", "compliance", "financial"}:
+        return False
+    return bool(f.supporting_references) and (
+        f.numerical_difference is not None
+        or f.comparison_value is not None
+        or f.applicable_standard is not None
+        or len(f.supporting_references) >= 2
+    )
+
+
+def _select_llm_candidates(candidates: list[FindingCreate], audit_mode: str) -> list[FindingCreate]:
+    budget = {"fast": 0, "balanced": 6, "deep": 12}.get(audit_mode, 0)
+    if budget <= 0:
+        return []
+    eligible = [f for f in candidates if _llm_candidate_needed(f)]
+    ranked = sorted(
+        eligible,
+        key=lambda f: (
+            f.severity in {Severity.CRITICAL.value, Severity.MAJOR.value},
+            f.numerical_difference is not None,
+            len(f.supporting_references),
+        ),
+        reverse=True,
+    )
+    return ranked[:budget]
 
 
 def master_orchestrator_node(state: AuditGraphState) -> dict[str, Any]:
@@ -342,7 +373,7 @@ def specialist_worker_node(state: AuditGraphState) -> dict[str, Any]:
         rag_t0 = time.perf_counter()
         rag_exec = f"exec_{uuid4().hex[:10]}"
         _emit(state, "RETRIEVAL_STARTED", agent_id="T2-18-standards-rag", agent_execution_id=rag_exec, model_id="bge-small+bge-reranker", current_status="RETRIEVING")
-        retriever = HybridStandardsRetriever(
+        retriever = get_cached_retriever(
             bge_small_dir=state.get("bge_small_dir"),
             bge_reranker_dir=state.get("bge_reranker_dir"),
             standards_dir=state.get("standards_dir"),
@@ -457,9 +488,10 @@ def independent_investigator_node(state: AuditGraphState) -> dict[str, Any]:
     model_calls = int(state.get("model_calls", 0))
     traces = list(state.get("agent_traces", []))
     ind_checks: dict[int, dict[str, Any]] = {}
+    llm_candidates = {id(f) for f in _select_llm_candidates(candidates, str(state.get("audit_mode", "fast")))}
 
     for idx, f in enumerate(candidates):
-        if use_llm and not is_audit_cancelled(state["audit_id"]):
+        if use_llm and id(f) in llm_candidates and state.get("audit_mode", "fast") in {"balanced", "deep"} and not is_audit_cancelled(state["audit_id"]):
             exec_b = f"exec_{uuid4().hex[:10]}"
             excerpts = "\n".join(
                 f"- {r.original_filename} p.{r.page_number}: {r.source_text}"
@@ -568,7 +600,7 @@ def adversarial_critic_node(state: AuditGraphState) -> dict[str, Any]:
     traces = list(state.get("agent_traces", []))
     suspect_tables = state.get("suspect_tables", set())
 
-    retriever = HybridStandardsRetriever(
+    retriever = get_cached_retriever(
         bge_small_dir=state.get("bge_small_dir"),
         bge_reranker_dir=state.get("bge_reranker_dir"),
         standards_dir=state.get("standards_dir"),
@@ -581,8 +613,6 @@ def adversarial_critic_node(state: AuditGraphState) -> dict[str, Any]:
         _emit(state, "REFLECTION_STARTED", agent_id="T3-22-adversarial-critic", reflection_iteration=cycle, current_status="REFLECTING", metadata={"candidates": len(candidates)})
 
     for idx, f in enumerate(candidates):
-        if is_audit_cancelled(state["audit_id"]):
-            break
         objections: list[str] = []
         requested_action = "NONE"
 
@@ -612,7 +642,7 @@ def adversarial_critic_node(state: AuditGraphState) -> dict[str, Any]:
                 objections.append(f"Source {ref.original_filename} p.{ref.page_number} flagged suspect by Trust Gate.")
 
         # 4. Cross-family Adversarial Critic LLM in balanced/deep modes
-        if use_llm:
+        if use_llm and _llm_candidate_needed(f):
             critic_model = "gemma3:4b" if cycle == 1 else "qwen2.5:3b"
             c_exec = f"exec_{uuid4().hex[:10]}"
             prompt_d = (
@@ -778,7 +808,7 @@ def corrective_revision_node(state: AuditGraphState) -> dict[str, Any]:
     reflection_history = list(state.get("reflection_history", []))
     ind_checks = state.get("independent_checks", {})
 
-    retriever = HybridStandardsRetriever(
+    retriever = get_cached_retriever(
         bge_small_dir=state.get("bge_small_dir"),
         bge_reranker_dir=state.get("bge_reranker_dir"),
         standards_dir=state.get("standards_dir"),
@@ -817,12 +847,12 @@ def corrective_revision_node(state: AuditGraphState) -> dict[str, Any]:
             f"Cycle {cycle}: Verified provenance, unit normalisation & Decimal diff ({f.numerical_difference or 'N/A'})."
         )
         models_used = ["deterministic"]
-        if use_llm and state.get("audit_mode", "fast") in {"balanced", "deep"}:
+        if use_llm and _llm_candidate_needed(f) and state.get("audit_mode", "fast") in {"balanced", "deep"}:
             rev_exec = f"exec_{uuid4().hex[:10]}"
             prompt_f = (
                 f"Revise finding explanation using ONLY verified facts.\n"
                 f"Title: {f.title}\nObserved: {f.observed_value} vs {f.comparison_value} (diff={f.numerical_difference})\n"
-                f"Critic objections: {objections}\nStandard: {f.applicable_standard or 'None'}\n"
+                f"Critic objections: {f.applicable_standard or 'None'}\n"
                 'Return JSON: {"revised_summary": str, "resolved_objections": bool}'
             )
             _emit(state, "REANALYSIS_STARTED", agent_id="T3-27-revised-analysis", agent_execution_id=rev_exec, model_id="qwen2.5:7b", pipeline_id=f.pipeline_name, reflection_iteration=cycle, current_status="REANALYSING")
@@ -963,11 +993,14 @@ def chief_auditor_node(state: AuditGraphState) -> dict[str, Any]:
     model_calls = int(state.get("model_calls", 0))
     traces = list(state.get("agent_traces", []))
     adjudications: dict[int, dict[str, Any]] = {}
+    chief_llm_budget = 12
+    chief_llm_calls = 0
     if candidates:
         _emit(state, "CHIEF_AUDIT_STARTED", agent_id="T4-31-chief-audit-agent", model_id="qwen3.5:9b" if use_llm else "deterministic_chief_gate", current_status="RUNNING", metadata={"candidates": len(candidates)})
 
     for idx, f in enumerate(candidates):
-        if use_llm:
+        if use_llm and _llm_candidate_needed(f) and chief_llm_calls < chief_llm_budget:
+            chief_llm_calls += 1
             ch_exec = f"exec_{uuid4().hex[:10]}"
             packet_prompt = (
                 f"Adjudicate this NHAI DPR audit candidate using verified evidence only.\n"
@@ -1036,7 +1069,7 @@ def chief_auditor_node(state: AuditGraphState) -> dict[str, Any]:
                 output_summary=str((parsed or {}).get("reason", err or "Fallback to human review")),
                 duration_ms=lat * 1000,
                 cache_hit=hit,
-                error=err if parsed is None else None,
+                error=err,
             )
         else:
             f.chief_decision = ChiefDecision.APPROVE_FINDING.value
@@ -1077,7 +1110,7 @@ def final_evidence_gate_node(state: AuditGraphState) -> dict[str, Any]:
     candidates = list(state.get("candidate_findings", []))
     suspect_tables = state.get("suspect_tables", set())
     traces = list(state.get("agent_traces", []))
-    retriever = HybridStandardsRetriever(standards_dir=state.get("standards_dir"))
+    retriever = get_cached_retriever(standards_dir=state.get("standards_dir"))
 
     verified: list[FindingCreate] = []
     unresolved: list[dict[str, Any]] = []
@@ -1118,14 +1151,11 @@ def final_evidence_gate_node(state: AuditGraphState) -> dict[str, Any]:
 
         # 4. Chief Auditor rejection check
         if f.chief_decision == ChiefDecision.REJECT_FINDING.value:
-            # Never let an LLM override a proven deterministic math check into silent drop without audit trail
-            has_det_math = any(c.passed and "check" in c.check_name for c in f.verification_checks)
-            if not has_det_math:
-                f.machine_status = MachineStatus.REJECTED.value
-                f.verification_status = VerificationStatus.REJECTED_HYPOTHESIS.value
-                rejected.append({"title": f.title, "reason": "rejected_by_chief_auditor", "rule_id": f.rule_id})
-                _emit(state, "FINDING_REJECTED", pipeline_id=f.pipeline_name, agent_id="T4-32-final-evidence-verifier", current_status="COMPLETED", metadata={"title": f.title, "reason": "rejected_by_chief_auditor"})
-                continue
+            f.machine_status = MachineStatus.REJECTED.value
+            f.verification_status = VerificationStatus.REJECTED_HYPOTHESIS.value
+            rejected.append({"title": f.title, "reason": "rejected_by_chief_auditor", "rule_id": f.rule_id})
+            _emit(state, "FINDING_REJECTED", pipeline_id=f.pipeline_name, agent_id="T4-32-final-evidence-verifier", current_status="COMPLETED", metadata={"title": f.title, "reason": "rejected_by_chief_auditor"})
+            continue
 
         # 5. Critic / Trust / Chief uncertainty -> partition clearly while keeping persisted observation visible
         critic_checks = [c for c in f.verification_checks if c.check_name.startswith("independent_critic")]

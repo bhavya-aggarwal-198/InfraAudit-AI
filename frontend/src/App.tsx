@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import {
   Activity,
@@ -20,6 +20,7 @@ import {
   Sparkles,
   Square,
   Sun,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { AgentOrchestrationView } from "./components/AgentOrchestrationView";
@@ -136,9 +137,11 @@ export default function App() {
   const [pagePreview, setPagePreview] = useState<{ docId: string; doc: string; page: number; text: string } | null>(
     null
   );
+  const projectRequestRef = useRef(0);
 
   const refreshProjectData = useCallback(
     async (pid: string) => {
+      const requestId = ++projectRequestRef.current;
       try {
         const [docs, g, projFindings, projAudits] = await Promise.all([
           api.listDocuments(pid),
@@ -146,6 +149,7 @@ export default function App() {
           api.listProjectFindings(pid),
           api.listProjectAudits(pid).catch(() => []),
         ]);
+        if (requestId !== projectRequestRef.current) return;
         setDocuments(docs);
         setGraphData(g);
         setFindings(projFindings);
@@ -158,6 +162,14 @@ export default function App() {
           prev ? projFindings.find((f) => f.id === prev.id) ?? projFindings[0] ?? null : projFindings[0] ?? null
         );
       } catch (e) {
+        if (requestId !== projectRequestRef.current) return;
+        setDocuments([]);
+        setGraphData(null);
+        setFindings([]);
+        setProjectAudits([]);
+        setAudit(null);
+        setSelectedAuditId("");
+        setSelectedFinding(null);
         setError(e instanceof Error ? e.message : "Failed to load project data.");
       }
     },
@@ -182,7 +194,10 @@ export default function App() {
 
   const auditEvents = useAuditEventStream(audit, handleAuditStatusUpdate);
   const telemetryHistory = useSystemTelemetryPolling(
-    tab === "analytics" || tab === "models" || tab === "system" || audit?.status === "RUNNING",
+    tab === "analytics" ||
+      tab === "models" ||
+      tab === "system" ||
+      ["QUEUED", "RUNNING", "PROCESSING"].includes(audit?.status ?? ""),
     4500
   );
   const latestTelemetry = telemetryHistory.length > 0 ? telemetryHistory[telemetryHistory.length - 1] : null;
@@ -325,6 +340,20 @@ export default function App() {
     }
   }
 
+  async function handleDeleteDocument(docId: string, filename: string) {
+    if (!window.confirm(`Delete uploaded document "${filename}"? This cannot be undone.`)) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await api.deleteDocument(docId);
+      if (selectedProjectId) await refreshProjectData(selectedProjectId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Document deletion failed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleOverrideCategory(docId: string, newCat: string) {
     try {
       await api.overrideDocumentClassification(docId, newCat);
@@ -412,7 +441,7 @@ export default function App() {
     return counts;
   }, [findings]);
 
-  const isRunningAudit = audit?.status === "RUNNING" || audit?.status === "QUEUED";
+  const isRunningAudit = audit?.status === "RUNNING" || audit?.status === "QUEUED" || audit?.status === "PROCESSING";
 
   return (
     <MotionConfig reducedMotion="user">
@@ -688,12 +717,13 @@ export default function App() {
                         <th className="px-4 py-3">Pages</th>
                         <th className="px-4 py-3">Support</th>
                         <th className="px-4 py-3">Lineage &amp; Page</th>
+                        <th className="px-4 py-3"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {documents.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                          <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
                             No documents uploaded for this project yet.
                           </td>
                         </tr>
@@ -734,6 +764,15 @@ export default function App() {
                                 className="text-teal-700 hover:underline font-medium"
                               >
                                 Page 1
+                              </button>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <button
+                                onClick={() => handleDeleteDocument(d.id, d.original_filename)}
+                                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-red-50 text-red-600 hover:bg-red-100 transition-colors"
+                                title="Delete document"
+                              >
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             </td>
                           </tr>

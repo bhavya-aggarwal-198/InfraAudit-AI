@@ -159,6 +159,9 @@ async def test_section22_async_background_execution_and_cancel(client: AsyncClie
     # Poll until background worker reaches terminal state
     terminal = None
     terminal_states = {
+        "AUDITED",
+        "PARTIAL",
+        "UNSUPPORTED",
         "COMPLETED",
         "COMPLETED_WITH_FINDINGS",
         "COMPLETED_WITH_LIMITATIONS",

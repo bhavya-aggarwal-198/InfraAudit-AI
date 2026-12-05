@@ -177,3 +177,53 @@ def test_anomaly_pipeline_exposes_mad_method_and_threshold() -> None:
     assert checked == 5
     assert all("MAD" in check.detail for finding in findings for check in finding.verification_checks)
     assert all("threshold=3.5" in check.detail for finding in findings for check in finding.verification_checks)
+
+def test_median_and_shoulder_widths_never_enter_variant_outlier_groups() -> None:
+    facts = [
+        _fact("main_1", QuantityType.MEDIAN_WIDTH, str(val), etype=EntityType.MEDIAN)
+        for val in (1000, 1100, 1200, 1300, 5000)
+    ] + [
+        _fact("shoulder_1", QuantityType.PAVED_SHOULDER_WIDTH, str(val), etype=EntityType.SHOULDER)
+        for val in (1500, 1600, 1700, 1800, 9000)
+    ]
+
+    findings, checked = run_anomaly_pipeline("p1", "a1", facts)
+
+    assert checked == 0
+    assert findings == []
+
+
+def test_geometry_width_hierarchy_does_not_compare_flyover_and_at_grade_facts() -> None:
+    def fact(eid: str, name: str, qtype: QuantityType, val: str) -> EngineeringFactRead:
+        return EngineeringFactRead(
+            id=f"f_{eid}_{qtype.value}",
+            project_id="p1",
+            document_id="d1",
+            entity_id=eid,
+            entity_type=EntityType.TCS,
+            entity_name=name,
+            structure_code="TCS-X",
+            quantity_type=qtype,
+            original_value=val,
+            original_unit="m",
+            normalised_value=Decimal(val),
+            normalised_unit="m",
+            source_reference=SourceReference(
+                document_id="d1",
+                original_filename="synthetic.pdf",
+                page_number=1,
+                section=name,
+                source_text=name,
+                extraction_method="synthetic",
+            ),
+        )
+
+    facts = [
+        fact("TCS-X", "2-LANE FLYOVER DECK", QuantityType.DECK_WIDTH, "10"),
+        fact("TCS-X", "AT-GRADE CARRIAGEWAY", QuantityType.CARRIAGEWAY_WIDTH, "7"),
+    ]
+
+    findings, checked = run_geometry_pipeline("p1", "a1", facts)
+
+    assert checked == 0
+    assert findings == []

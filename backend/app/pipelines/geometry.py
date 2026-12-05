@@ -54,38 +54,45 @@ def run_geometry_pipeline(
         if QuantityType.CARRIAGEWAY_WIDTH in qmap and QuantityType.DECK_WIDTH in qmap:
             cw = qmap[QuantityType.CARRIAGEWAY_WIDTH]
             dw = qmap[QuantityType.DECK_WIDTH]
-            checks_run += 1
-            if cw.normalised_value > dw.normalised_value:
-                diff = cw.normalised_value - dw.normalised_value
-                findings.append(
-                    FindingCreate(
-                        project_id=project_id,
-                        audit_id=audit_id,
-                        pipeline_name="geometry",
-                        engineering_entity_id=cw.entity_id,
-                        title=f"Carriageway width exceeds deck width for {cw.entity_name}",
-                        description=(
-                            f"Carriageway width ({cw.normalised_value} m) cannot exceed overall deck width "
-                            f"({dw.normalised_value} m) for {cw.entity_name}."
-                        ),
-                        severity=Severity.CRITICAL.value,
-                        rule_id="GEOM-WIDTH-001",
-                        observed_value=f"{cw.normalised_value} m",
-                        comparison_value=f"{dw.normalised_value} m",
-                        units="m",
-                        numerical_difference=str(diff),
-                        supporting_references=[cw.source_reference, dw.source_reference],
-                        suggested_corrective_action="Verify deck cross-section drawing and correct carriageway/deck widths.",
-                        verification_checks=[
-                            VerificationCheck(
-                                check_name="geometry_width_hierarchy",
-                                passed=True,
-                                detail=f"{cw.normalised_value} m > {dw.normalised_value} m",
-                            )
-                        ],
-                        machine_status=MachineStatus.VERIFIED_CANDIDATE.value,
+            cw_text = f"{cw.entity_name} {cw.source_reference.section or ''} {cw.source_reference.source_text}".upper()
+            dw_text = f"{dw.entity_name} {dw.source_reference.section or ''} {dw.source_reference.source_text}".upper()
+            component_scope_compatible = not (
+                "AT-GRADE" in cw_text
+                and ("FLYOVER" in dw_text or "FLYOVER DECK" in dw_text)
+            )
+            if component_scope_compatible:
+                checks_run += 1
+                if cw.normalised_value > dw.normalised_value:
+                    diff = cw.normalised_value - dw.normalised_value
+                    findings.append(
+                        FindingCreate(
+                            project_id=project_id,
+                            audit_id=audit_id,
+                            pipeline_name="geometry",
+                            engineering_entity_id=cw.entity_id,
+                            title=f"Carriageway width exceeds deck width for {cw.entity_name}",
+                            description=(
+                                f"Carriageway width ({cw.normalised_value} m) cannot exceed overall deck width "
+                                f"({dw.normalised_value} m) for {cw.entity_name}."
+                            ),
+                            severity=Severity.CRITICAL.value,
+                            rule_id="GEOM-WIDTH-001",
+                            observed_value=f"{cw.normalised_value} m",
+                            comparison_value=f"{dw.normalised_value} m",
+                            units="m",
+                            numerical_difference=str(diff),
+                            supporting_references=[cw.source_reference, dw.source_reference],
+                            suggested_corrective_action="Verify deck cross-section drawing and correct carriageway/deck widths.",
+                            verification_checks=[
+                                VerificationCheck(
+                                    check_name="geometry_width_hierarchy",
+                                    passed=True,
+                                    detail=f"{cw.normalised_value} m > {dw.normalised_value} m",
+                                )
+                            ],
+                            machine_status=MachineStatus.VERIFIED_CANDIDATE.value,
+                        )
                     )
-                )
 
         # 2. Span length vs Overall bridge length
         if QuantityType.SPAN_LENGTH in qmap and QuantityType.OVERALL_BRIDGE_LENGTH in qmap:

@@ -1,0 +1,7 @@
+model,digest,available,successful_calls,failed_calls,documents_analysed,pipelines,average_wall_s,load_ms,prompt_tokens,output_tokens,structured_output_success_rate,finding_contribution
+qwen2.5vl:3b,85ba0d3634ea7ffa04c0d5d39d7830c94a69c5c63fdb5e4bf1af6251440aae96,True,1,0,0 in smoke test,text smoke only,10.12,7195.0,37,18,1/1,NOT MEASURED
+gemma3:4b,01e634c54b8d2dbc02b3804fa6165aa4952e19a4b9558fd51a2a496e51a252c1,True,1,0,0 in smoke test,text smoke only,11.651,8188.7,37,15,1/1,NOT MEASURED
+granite3.2-vision:2b,3be41a661804ad72cd08269816c5a145f1df6479ad07e2b3a7e29dba575d2669,True,1,0,0 in smoke test,text smoke only,7.955,5122.2,42,19,1/1,NOT MEASURED
+qwen2.5:3b,cd232a7a8d590449a99eb8fe29b614ef9bf3624d2d17faa496e1135ba4188be0,True,1,0,0 in smoke test,text smoke only,7.498,4365.5,36,17,1/1,NOT MEASURED
+qwen2.5:7b,156bcbf71df68f7a6581fb4ab306ed921b8114d82b6eaeab5c0442785ea9b4c3,True,1,0,0 in smoke test,text smoke only,15.302,9582.7,36,17,1/1,NOT MEASURED
+qwen3.5:9b,56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90,True,1,0,0 in smoke test,text smoke only,34.823,13446.5,38,64,5/6 text models; qwen3.5 empty content,NOT MEASURED

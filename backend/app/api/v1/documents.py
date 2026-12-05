@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.core.security import safe_resolve_path
 from app.database.session import get_db_session
 from app.models.orm import DocumentORM
@@ -32,7 +32,7 @@ async def upload_document(
     session: Session = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> DocumentRead:
-    content = await file.read()
+    content = await _read_bounded_upload(file, max_bytes=settings.max_upload_size_bytes)
     doc = await run_in_threadpool(
         ingest_document,
         session=session,
@@ -114,3 +114,39 @@ def override_document_classification(
     """Allow appraisal officer to manually override document classification when UNCLASSIFIED."""
     doc = audit_repo.update_document_category(session, document_id, payload.document_category)
     return DocumentRead.model_validate(doc)
+
+
+@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_document(
+    document_id: str,
+    session: Session = Depends(get_db_session),
+) -> None:
+    """Delete an uploaded document and its persisted extraction data."""
+    audit_repo.delete_document(session, document_id)
+
+
+async def _read_bounded_upload(file: UploadFile, max_bytes: int) -> bytes:
+    content_length = file.headers.get("content-length")
+    if content_length:
+        try:
+            declared_size = int(content_length)
+        except (TypeError, ValueError):
+            raise ValidationError("Invalid Content-Length header.")
+        if declared_size > max_bytes:
+            raise ValidationError(
+                f"Uploaded file exceeds maximum allowed size of {max_bytes} bytes."
+            )
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValidationError(
+                f"Uploaded file exceeds maximum allowed size of {max_bytes} bytes."
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)

@@ -110,7 +110,18 @@ def _check_internal_tcs_conflicts(
             if "(schedule_description)" in f.entity_name or "(drawing_title)" in f.entity_name:
                 continue
             comp = _component_from_fact(f)
-            scope = "title_vs_dim" if qtype_is_title_dim(f.quantity_type) else comp
+            scope_text = " ".join((f.entity_name, f.source_reference.section or "", f.source_reference.source_text)).upper()
+            if "LEFT" in scope_text:
+                side_scope = "LEFT"
+            elif "RIGHT" in scope_text:
+                side_scope = "RIGHT"
+            elif "LHS" in scope_text:
+                side_scope = "LEFT"
+            elif "RHS" in scope_text:
+                side_scope = "RIGHT"
+            else:
+                side_scope = "GENERAL"
+            scope = "title_vs_dim" if qtype_is_title_dim(f.quantity_type) else f"{comp}:{side_scope}"
             by_doc_tcs.setdefault((f.document_id, f.structure_code, scope, f.quantity_type), []).append(f)
 
     findings: list[FindingCreate] = []

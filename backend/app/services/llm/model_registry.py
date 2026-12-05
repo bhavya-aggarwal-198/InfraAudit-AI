@@ -390,7 +390,7 @@ def call_vision_model_json(
         "model": model,
         "stream": False,
         "format": "json",
-        "keep_alive": 0,
+        "keep_alive": 300,
         "options": {"num_ctx": effective_ctx, "num_predict": 384, "temperature": 0.0},
         "messages": [
             {

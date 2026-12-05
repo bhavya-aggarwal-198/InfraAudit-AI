@@ -23,12 +23,20 @@ from app.schemas.engineering import RetrievalDecisionRecord
 
 _EMBEDDER_CACHE: dict[str, Any] = {}
 _RERANKER_CACHE: dict[str, Any] = {}
+_RETRIEVER_CACHE: dict[tuple[str, str], "HybridStandardsRetriever"] = {}
+_SEARCH_CACHE: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
 
 
 def clear_rag_model_cache() -> None:
     """Release cached BGE embedding/reranker instances from memory."""
     _EMBEDDER_CACHE.clear()
     _RERANKER_CACHE.clear()
+
+
+def clear_rag_retriever_cache() -> None:
+    """Release process-level standards retrieval resources."""
+    _RETRIEVER_CACHE.clear()
+    _SEARCH_CACHE.clear()
 
 
 @dataclass
@@ -399,3 +407,23 @@ class HybridStandardsRetriever:
             reason=f"Authenticated {len(ranked)} local clause(s) with RRF/reranker provenance.",
         )
         return ranked, trace
+
+
+def get_cached_retriever(
+    bge_small_dir: Path | None = None,
+    bge_reranker_dir: Path | None = None,
+    standards_dir: Path | None = None,
+) -> "HybridStandardsRetriever":
+    key = (
+        str(bge_small_dir.resolve()) if bge_small_dir else "",
+        str(bge_reranker_dir.resolve()) if bge_reranker_dir else "",
+    )
+    retriever = _RETRIEVER_CACHE.get(key)
+    if retriever is None:
+        retriever = HybridStandardsRetriever(
+            bge_small_dir=bge_small_dir,
+            bge_reranker_dir=bge_reranker_dir,
+            standards_dir=standards_dir,
+        )
+        _RETRIEVER_CACHE[key] = retriever
+    return retriever

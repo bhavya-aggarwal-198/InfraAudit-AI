@@ -1,0 +1,59 @@
+[32m[INFO] 2026-12-05 23:44:48,126 [RapidOCR] base.py:23: Using engine_name: onnxruntime[0m
+[32m[INFO] 2026-12-05 23:44:48,245 [RapidOCR] download_file.py:60: File exists and is valid: /home/bhavya/.venvs/infraaudit/lib/python3.12/site-packages/rapidocr/models/PP-OCRv6_det_small.onnx[0m
+[32m[INFO] 2026-12-05 23:44:48,246 [RapidOCR] main.py:63: Using /home/bhavya/.venvs/infraaudit/lib/python3.12/site-packages/rapidocr/models/PP-OCRv6_det_small.onnx[0m
+[32m[INFO] 2026-12-05 23:44:49,160 [RapidOCR] base.py:23: Using engine_name: onnxruntime[0m
+[32m[INFO] 2026-12-05 23:44:49,164 [RapidOCR] download_file.py:60: File exists and is valid: /home/bhavya/.venvs/infraaudit/lib/python3.12/site-packages/rapidocr/models/ch_ppocr_mobile_v2.0_cls_mobile.onnx[0m
+[32m[INFO] 2026-12-05 23:44:49,165 [RapidOCR] main.py:63: Using /home/bhavya/.venvs/infraaudit/lib/python3.12/site-packages/rapidocr/models/ch_ppocr_mobile_v2.0_cls_mobile.onnx[0m
+[32m[INFO] 2026-12-05 23:44:49,248 [RapidOCR] base.py:23: Using engine_name: onnxruntime[0m
+[32m[INFO] 2026-12-05 23:44:49,297 [RapidOCR] download_file.py:60: File exists and is valid: /home/bhavya/.venvs/infraaudit/lib/python3.12/site-packages/rapidocr/models/PP-OCRv6_rec_small.onnx[0m
+[32m[INFO] 2026-12-05 23:44:49,300 [RapidOCR] main.py:63: Using /home/bhavya/.venvs/infraaudit/lib/python3.12/site-packages/rapidocr/models/PP-OCRv6_rec_small.onnx[0m
+[33m[WARNING] 2026-12-05 23:46:12,033 [RapidOCR] main.py:164: The text detection result is empty[0m
+[33m[WARNING] 2026-12-05 23:48:05,810 [RapidOCR] main.py:164: The text detection result is empty[0m
+
+=== ORIGINAL SCHEDULE + ORIGINAL DRAWING ===
+Status=PARTIAL | compared=1433 | findings=21
+  [Advisory] (consistency) G6-PQC-DIMENSION | PQC dimension candidate | obs=PQC thickness values 300 mm and 230 mm appear across sources. cmp=None | NEEDS_REVIEW
+  [Major] (consistency) CONS-TCS-INTERNAL-SERVICE_ROAD_WIDTH | Internal Service Road Width conflict in TCS-8C (drawing.pdf) | obs=10 m cmp=7.5 m | VERIFIED_CANDIDATE
+  [Critical] (consistency) CONS-TCS-INTERNAL-CARRIAGEWAY_WIDTH | Internal Carriageway Width conflict in TCS-13B (drawing.pdf) | obs=10 m cmp=7 m | VERIFIED_CANDIDATE
+  [Major] (consistency) DESC-GEOM-CANDIDATE-001 | Description-versus-geometry candidate for TCS-13B | obs=title=SLIP ROAD 2-LANE FLYOVER WITH 7.5 M. SLIP ROAD ON R.H.S & 2; dimensions=[Decimal('5.5')] cmp=schedule=FROM 120+620 | TO 121+800 | LENGTH 1180 M | TCS-13B | TWO-LANE FLYOVER WITH 5.50M SLIP ROAD ON LHS AND TWO-LANE AT GRADE CARRIAGEWAY ON RHS; schedule_widths=[Decimal('5.5')] | VERIFIED_CANDIDATE
+  [Major] (consistency) DESC-GEOM-CANDIDATE-001 | Description-versus-geometry candidate for TCS-8C | obs=title=SERVICE ROAD 4-LANE VUP APPROACH WITH FULL HEIGHT RE WALL WITH SLIP ROAD ON OCR_TABLE: 10000 | 2000 | SERVICE ROAD | EARTHEN | SHOULDER | TI | CAMBER 2.5% | EXISTING ROAD | 40 MM BC | 50 MM DBM; dimensions=[Decimal('7.5'), Decimal('1E+1')] cmp=schedule=FROM 124+040 | TO 124+590 | LENGTH 550 M | TCS-8C | RS WALL APPROACH WITH EXISTING ROAD AS SLIP ROAD ON LHS FROM 130+200 | TO 130+440 | LENGTH 240 M | TCS-8C | RS WALL APPROACH WITH EXISTING ROAD AS SLIP ROAD ON LHS; schedule_widths=[] | VERIFIED_CANDIDATE
+  [Major] (consistency) DESC-GEOM-CANDIDATE-001 | Description-versus-geometry candidate for TCS-8B | obs=title=SLIP ROAD M WIDE SLIP ROAD ON BOTH SIDE OCR_TABLE: DRAINAGE BAY 600 MM TH | 1000 | 1500 | 7500 | CORRIDOR | FOOTPATH | SLIP ROAD | SEPAR | CUM | DRAIN | RE W | CC DRAIN | CAMBER 2.0% | G. L.; dimensions=[Decimal('7.5'), Decimal('7.5')] cmp=schedule=FROM 125+830 | TO 126+440 | LENGTH 610 M | TCS-8B | RS WALL APPROACH WITH 5.5M SLIP ROADS BOTH SIDES FROM 127+640 | TO 128+580 | LENGTH 940 M | TCS-8B | RS WALL APPROACH WITH 5.5M SLIP ROADS BOTH SIDES FROM 139+920 | TO 140+640 | LENGTH 720 M | TCS-8; schedule_widths=[Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5')] | VERIFIED_CANDIDATE
+  [Major] (consistency) DESC-GEOM-CANDIDATE-001 | Description-versus-geometry candidate for TCS-13A | obs=title=SLIP ROAD 2-LANE FLYOVER WITH 7.5 M. SLIP ROAD ON R.H.S; dimensions=[Decimal('7')] cmp=schedule=FROM 148+500 | TO 149+560 | LENGTH 1060 M | TCS-13A | TWO-LANE FLYOVER WITH 7.50M SLIP ROAD ON RHS AND TWO-LANE AT GRADE CARRIAGEWAY ON LHS; schedule_widths=[Decimal('7.5')] | VERIFIED_CANDIDATE
+  [Major] (consistency) CONS-SLIP_ROAD_WIDTH-001 | Slip Road Width discrepancy for TCS-13B (schedule_description) | obs=7.5 m cmp=5.5 m | VERIFIED_CANDIDATE
+  [Major] (consistency) CONS-SLIP_ROAD_WIDTH-001 | Slip Road Width discrepancy for TCS-8B (schedule_description) | obs=7.5 m cmp=5.5 m | VERIFIED_CANDIDATE
+  [Major] (consistency) CONS-CONNECTING_ROAD_PRESENT-001 | Connecting Road Present discrepancy for TCS-9B (schedule_description) | obs=0 count cmp=1 count | VERIFIED_CANDIDATE
+  [Major] (consistency) CONS-SLIP_ROAD_WIDTH-001 | Slip Road Width discrepancy for TCS-13A (schedule_description) | obs=7 m cmp=7.5 m | VERIFIED_CANDIDATE
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 117+240 to 118+850 (TCS-12) (segment_length) | obs=1610 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 143+410 to 144+870 (TCS-2) (segment_length) | obs=1460 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 149+560 to 151+040 (TCS-1) (segment_length) | obs=1480 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 153+330 to 155+300 (TCS-1) (segment_length) | obs=1970 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 156+740 to 158+600 (TCS-1) (segment_length) | obs=1860 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 168+950 to 170+400 (TCS-10) (segment_length) | obs=1450 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 138+710 to 139+090 (TCS-2) (segment_length) | obs=5880 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (trust_gate) TRUST-GATE-001 | Extraction uncertain for drawing.pdf p.2 (full_page_location_table) | obs=37/37 valid rows cmp=None | INSUFFICIENT_EVIDENCE
+  [Advisory] (trust_gate) TRUST-GATE-001 | Extraction uncertain for drawing.pdf p.3 (full_page_location_table) | obs=0/8 valid rows cmp=None | INSUFFICIENT_EVIDENCE
+  [Advisory] (trust_gate) TRUST-GATE-001 | Extraction uncertain for drawing.pdf p.6 (full_page_location_table) | obs=18/18 valid rows cmp=None | INSUFFICIENT_EVIDENCE
+
+=== ORIGINAL SCHEDULE + SYNTHETIC DRAWING ===
+Status=PARTIAL | compared=1430 | findings=21
+  [Advisory] (consistency) G6-PQC-DIMENSION | PQC dimension candidate | obs=PQC thickness values 300 mm and 230 mm appear across sources. cmp=None | NEEDS_REVIEW
+  [Major] (consistency) CONS-TCS-INTERNAL-SERVICE_ROAD_WIDTH | Internal Service Road Width conflict in TCS-8C (drawing.pdf) | obs=10 m cmp=7.5 m | VERIFIED_CANDIDATE
+  [Critical] (consistency) CONS-TCS-INTERNAL-CARRIAGEWAY_WIDTH | Internal Carriageway Width conflict in TCS-13B (drawing.pdf) | obs=10 m cmp=7 m | VERIFIED_CANDIDATE
+  [Major] (consistency) DESC-GEOM-CANDIDATE-001 | Description-versus-geometry candidate for TCS-13B | obs=title=SLIP ROAD 2-LANE FLYOVER WITH 7.5 M. SLIP ROAD ON R.H.S & 2; dimensions=[Decimal('5.5')] cmp=schedule=FROM 120+620 | TO 121+800 | LENGTH 1180 M | TCS-13B | TWO-LANE FLYOVER WITH 5.50M SLIP ROAD ON LHS AND TWO-LANE AT GRADE CARRIAGEWAY ON RHS; schedule_widths=[Decimal('5.5')] | VERIFIED_CANDIDATE
+  [Major] (consistency) DESC-GEOM-CANDIDATE-001 | Description-versus-geometry candidate for TCS-8C | obs=title=SERVICE ROAD 4-LANE VUP APPROACH WITH FULL HEIGHT RE WALL WITH SLIP ROAD ON OCR_TABLE: 10000 | 2000 | SERVICE ROAD | EARTHEN | SHOULDER | TI | CAMBER 2.5% | EXISTING ROAD | 40 MM BC | 50 MM DBM; dimensions=[Decimal('7.5'), Decimal('1E+1')] cmp=schedule=FROM 124+040 | TO 124+590 | LENGTH 550 M | TCS-8C | RS WALL APPROACH WITH EXISTING ROAD AS SLIP ROAD ON LHS FROM 130+200 | TO 130+440 | LENGTH 240 M | TCS-8C | RS WALL APPROACH WITH EXISTING ROAD AS SLIP ROAD ON LHS; schedule_widths=[] | VERIFIED_CANDIDATE
+  [Major] (consistency) DESC-GEOM-CANDIDATE-001 | Description-versus-geometry candidate for TCS-8B | obs=title=SLIP ROAD M WIDE SLIP ROAD ON BOTH SIDE OCR_TABLE: DRAINAGE BAY 600 MM TH | 1000 | 1500 | 7500 | CORRIDOR | FOOTPATH | SLIP ROAD | SEPAR | CUM | DRAIN | RE W | CC DRAIN | CAMBER 2.0% | G. L.; dimensions=[Decimal('7.5'), Decimal('7.5')] cmp=schedule=FROM 125+830 | TO 126+440 | LENGTH 610 M | TCS-8B | RS WALL APPROACH WITH 5.5M SLIP ROADS BOTH SIDES FROM 127+640 | TO 128+580 | LENGTH 940 M | TCS-8B | RS WALL APPROACH WITH 5.5M SLIP ROADS BOTH SIDES FROM 139+920 | TO 140+640 | LENGTH 720 M | TCS-8; schedule_widths=[Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5'), Decimal('5.5')] | VERIFIED_CANDIDATE
+  [Major] (consistency) DESC-GEOM-CANDIDATE-001 | Description-versus-geometry candidate for TCS-13A | obs=title=SLIP ROAD 2-LANE FLYOVER WITH 7.5 M. SLIP ROAD ON R.H.S; dimensions=[Decimal('7')] cmp=schedule=FROM 148+500 | TO 149+560 | LENGTH 1060 M | TCS-13A | TWO-LANE FLYOVER WITH 7.50M SLIP ROAD ON RHS AND TWO-LANE AT GRADE CARRIAGEWAY ON LHS; schedule_widths=[Decimal('7.5')] | VERIFIED_CANDIDATE
+  [Major] (consistency) CONS-SLIP_ROAD_WIDTH-001 | Slip Road Width discrepancy for TCS-13B (schedule_description) | obs=7.5 m cmp=5.5 m | VERIFIED_CANDIDATE
+  [Major] (consistency) CONS-SLIP_ROAD_WIDTH-001 | Slip Road Width discrepancy for TCS-8B (schedule_description) | obs=7.5 m cmp=5.5 m | VERIFIED_CANDIDATE
+  [Major] (consistency) CONS-CONNECTING_ROAD_PRESENT-001 | Connecting Road Present discrepancy for TCS-9B (schedule_description) | obs=0 count cmp=1 count | VERIFIED_CANDIDATE
+  [Major] (consistency) CONS-SLIP_ROAD_WIDTH-001 | Slip Road Width discrepancy for TCS-13A (schedule_description) | obs=7 m cmp=7.5 m | VERIFIED_CANDIDATE
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 117+240 to 118+850 (TCS-12) (segment_length) | obs=1610 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 143+410 to 144+870 (TCS-2) (segment_length) | obs=1460 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 149+560 to 151+040 (TCS-1) (segment_length) | obs=1480 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 153+330 to 155+300 (TCS-1) (segment_length) | obs=1970 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 156+740 to 158+600 (TCS-1) (segment_length) | obs=1860 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 168+950 to 170+400 (TCS-10) (segment_length) | obs=1450 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (anomaly) ANOM-MAD-001 | Statistical outlier candidate: Segment 138+710 to 139+090 (TCS-2) (segment_length) | obs=5880 m cmp=median 300.00 m | NEEDS_REVIEW
+  [Advisory] (trust_gate) TRUST-GATE-001 | Extraction uncertain for drawing.pdf p.2 (full_page_location_table) | obs=36/37 valid rows cmp=None | INSUFFICIENT_EVIDENCE
+  [Advisory] (trust_gate) TRUST-GATE-001 | Extraction uncertain for drawing.pdf p.3 (full_page_location_table) | obs=0/8 valid rows cmp=None | INSUFFICIENT_EVIDENCE
+  [Advisory] (trust_gate) TRUST-GATE-001 | Extraction uncertain for drawing.pdf p.6 (full_page_location_table) | obs=18/18 valid rows cmp=None | INSUFFICIENT_EVIDENCE

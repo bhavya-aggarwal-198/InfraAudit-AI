@@ -1,0 +1,121 @@
+[
+  {
+    "gate": "G1",
+    "expected": "No benchmark-specific source leakage",
+    "actual": "No-overfitting test passed",
+    "status": "PASS",
+    "evidence": "test_no_benchmark_overfitting_in_production_code"
+  },
+  {
+    "gate": "G2",
+    "expected": "Every audit has terminal status",
+    "actual": "Enum/API mapping includes AUDITED, PARTIAL, UNSUPPORTED, FAILED",
+    "status": "PASS",
+    "evidence": "Live audit returned PARTIAL"
+  },
+  {
+    "gate": "G3",
+    "expected": "Zero false clean-document findings",
+    "actual": "68 backend tests passed",
+    "status": "PASS",
+    "evidence": "make test-all"
+  },
+  {
+    "gate": "G4",
+    "expected": ">=0.90 injected recall",
+    "actual": "No independently computed exact numerator/denominator",
+    "status": "PARTIAL",
+    "evidence": "Synthetic mutation tests passed; recall not calculated"
+  },
+  {
+    "gate": "G5",
+    "expected": "Metamorphic conclusions stable",
+    "actual": "Generalization suite passed",
+    "status": "PASS",
+    "evidence": "test_g3_metamorphic_invariance_across_transforms"
+  },
+  {
+    "gate": "G6",
+    "expected": "Negative classes unsupported",
+    "actual": "Negative-class test passed",
+    "status": "PASS",
+    "evidence": "test_g5_negative_class_produces_unsupported_and_zero_findings"
+  },
+  {
+    "gate": "G7",
+    "expected": "Three controlled runs identical IDs",
+    "actual": "Repeated audit proof test passed",
+    "status": "PASS",
+    "evidence": "test_repeated_audit_produces_identical_ids_and_no_duplicates"
+  },
+  {
+    "gate": "G8",
+    "expected": "Degraded runs non-clean",
+    "actual": "Adversarial suite passed; live result PARTIAL",
+    "status": "PASS",
+    "evidence": "test_adversarial_and_v4.py"
+  },
+  {
+    "gate": "G9",
+    "expected": "No median/shoulder flood",
+    "actual": "Focused regression passed",
+    "status": "PASS",
+    "evidence": "test_median_and_shoulder_widths_never_enter_variant_outlier_groups"
+  },
+  {
+    "gate": "G10",
+    "expected": "Golden NH-753B fixture",
+    "actual": "Existing private/golden tests preserved; final private pair script not rerun",
+    "status": "PARTIAL",
+    "evidence": "proof-carrying suite"
+  },
+  {
+    "gate": "G11",
+    "expected": "Confirmed findings have evidence",
+    "actual": "Live source pages and excerpts retained",
+    "status": "PASS",
+    "evidence": "v5_live_findings.json"
+  },
+  {
+    "gate": "G12",
+    "expected": "Reflection bounded",
+    "actual": "LangGraph bounded test passed",
+    "status": "PASS",
+    "evidence": "test_langgraph_workflow_runs_bounded_reflection_and_critic"
+  },
+  {
+    "gate": "G13",
+    "expected": "Real model execution",
+    "actual": "6/6 HTTP 200 text smoke",
+    "status": "PASS",
+    "evidence": "scripts/verify_models.py"
+  },
+  {
+    "gate": "G14",
+    "expected": "Audit terminates safely",
+    "actual": "25-page live audit in 6.752 s",
+    "status": "PASS",
+    "evidence": "live audit ba66a397"
+  },
+  {
+    "gate": "G15",
+    "expected": "No performance regression",
+    "actual": "Warm live run measured; controlled cold/warm and optimized Deep comparison incomplete",
+    "status": "PARTIAL",
+    "evidence": "historical + live records"
+  },
+  {
+    "gate": "G16",
+    "expected": "Frontend execution integrity",
+    "actual": "8 Vitest tests passed",
+    "status": "PASS",
+    "evidence": "npm test"
+  },
+  {
+    "gate": "G17",
+    "expected": "Security/isolation",
+    "actual": "Security tests passed",
+    "status": "PASS",
+    "evidence": "test_security.py"
+  }
+]

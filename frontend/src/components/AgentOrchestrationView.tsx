@@ -24,6 +24,12 @@ export function AgentOrchestrationView({ audit, agentSpecs }: Props) {
   const traces = audit?.agent_traces ?? [];
   const reflection = audit?.reflection_history ?? [];
   const ledger = audit?.coverage_ledger;
+  const totalTraceMs = traces.reduce((sum, tr) => sum + (tr.duration_ms ?? 0), 0);
+  const slowestTrace = traces.reduce<(typeof traces)[number] | null>(
+    (slowest, tr) => (!slowest || tr.duration_ms > slowest.duration_ms ? tr : slowest),
+    null
+  );
+  const cacheHitCount = traces.filter((tr) => tr.cache_hit).length;
 
   return (
     <div className="space-y-6">
@@ -116,6 +122,37 @@ export function AgentOrchestrationView({ audit, agentSpecs }: Props) {
             })}
           </div>
         )}
+
+        {/* Trace Summaries & Bottlenecks */}
+        <div className="border-t border-slate-200 pt-4">
+          <div className="text-xs font-semibold text-slate-700 uppercase mb-2">
+            Measured Trace Summaries
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="bg-slate-50 p-3 rounded border border-slate-200 text-center">
+              <div className="text-sm font-medium text-slate-700">{traces.length}</div>
+              <div className="text-xs text-slate-500">Total Steps Recorded</div>
+            </div>
+            <div className="bg-slate-50 p-3 rounded border border-slate-200 text-center">
+              <div className="text-sm font-medium text-slate-700">
+                {totalTraceMs.toFixed(1)} ms
+              </div>
+              <div className="text-xs text-slate-500">Cumulative Duration</div>
+            </div>
+            <div className="bg-slate-50 p-3 rounded border border-slate-200 text-center">
+              <div className="text-sm font-medium text-slate-700">
+                {slowestTrace ? `${slowestTrace.agent_name} (${slowestTrace.duration_ms.toFixed(1)} ms)` : "N/A"}
+              </div>
+              <div className="text-xs text-slate-500">Slowest Step</div>
+            </div>
+            <div className="bg-slate-50 p-3 rounded border border-slate-200 text-center">
+              <div className="text-sm font-medium text-slate-700">
+                {cacheHitCount} ({((cacheHitCount / traces.length) * 100).toFixed(0)}%)
+              </div>
+              <div className="text-xs text-slate-500">Cache Hits</div>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Reflection History & Standards Retrieval Decisions */}

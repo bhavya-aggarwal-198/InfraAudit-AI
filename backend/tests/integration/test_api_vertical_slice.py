@@ -91,7 +91,7 @@ async def test_phase1_vertical_slice_end_to_end(client: AsyncClient) -> None:
     )
     assert audit_resp.status_code == 201
     audit_data = audit_resp.json()
-    assert audit_data["status"] == "COMPLETED_WITH_FINDINGS"
+    assert audit_data["status"] == "AUDITED"
     assert audit_data["findings_count"] == 1
     audit_id = audit_data["id"]
 
@@ -147,7 +147,7 @@ async def test_demo_project_detects_chainage_and_tcs_discrepancies(client: Async
     )
     assert audit_resp.status_code == 201
     data = audit_resp.json()
-    assert data["status"] == "COMPLETED_WITH_FINDINGS"
+    assert data["status"] == "AUDITED"
     assert data["findings_count"] >= 4
 
     findings = (await client.get(f"/api/v1/audits/{data['id']}/findings")).json()
@@ -156,3 +156,31 @@ async def test_demo_project_detects_chainage_and_tcs_discrepancies(client: Async
     assert "Carriageway Width" in titles
     assert "Bc Thickness" in titles
     assert "Effective Cbr Percent" in titles
+
+
+@pytest.mark.asyncio
+async def test_delete_uploaded_document(client: AsyncClient) -> None:
+    proj_resp = await client.post(
+        "/api/v1/projects",
+        json={"name": "Deletion Test", "highway_code": "NH-TEST"},
+    )
+    project_id = proj_resp.json()["id"]
+    dpr_bytes, _ = create_synthetic_dpr_pair()
+
+    upload_resp = await client.post(
+        f"/api/v1/projects/{project_id}/documents",
+        files={"file": ("Delete_Me.pdf", dpr_bytes, "application/pdf")},
+        data={"document_category": "DPR_CHAPTER", "revision": "R0"},
+    )
+    assert upload_resp.status_code == 201
+    document_id = upload_resp.json()["id"]
+
+    delete_resp = await client.delete(f"/api/v1/documents/{document_id}")
+    assert delete_resp.status_code == 204
+
+    list_resp = await client.get(f"/api/v1/projects/{project_id}/documents")
+    assert list_resp.status_code == 200
+    assert all(document["id"] != document_id for document in list_resp.json())
+
+    missing_resp = await client.get(f"/api/v1/documents/{document_id}/pages/1")
+    assert missing_resp.status_code == 404

@@ -132,7 +132,7 @@ def generate_structured_json_sync[TModel: BaseModel](
     cache_dir: Path | None = None,
     disable_cache: bool = False,
     think: bool | None = None,
-    keep_alive: int | str = 0,
+    keep_alive: int | str = 300,
     max_retries: int = 1,
     response_schema: type[TModel] | None = None,
     event_emitter: Any | None = None,

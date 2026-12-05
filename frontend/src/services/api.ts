@@ -53,6 +53,19 @@ export const api = {
       body: JSON.stringify({ document_category }),
     }),
   listDocuments: (projectId: string) => request<DocumentItem[]>(`/projects/${projectId}/documents`),
+  deleteDocument: (documentId: string) =>
+    fetch(`${API_BASE}/documents/${documentId}`, { method: "DELETE" }).then(async (res) => {
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          const err = await res.json();
+          msg = err.message || err.detail || msg;
+        } catch {
+          // ignore parse failure
+        }
+        throw new Error(msg);
+      }
+    }),
   uploadDocument: (projectId: string, file: File, category: string, revision: string) => {
     const form = new FormData();
     form.append("file", file);

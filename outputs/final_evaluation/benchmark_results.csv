@@ -1,0 +1,5 @@
+dataset,evaluation,numerator,denominator,value,status,source
+real_NH753B,precision,NOT_MEASUREABLE,NOT_MEASUREABLE,NOT MEASURABLE,NO_INDEPENDENT_GROUND_TRUTH,live finding review
+real_NH753B,recall,NOT_MEASUREABLE,NOT_MEASUREABLE,NOT MEASURABLE,NO_INDEPENDENT_GROUND_TRUTH,live finding review
+synthetic_mutations,four_mutation_detection,4,4,1.000,measured,test/worklog
+fast_live_audit,facts_compared,,1142,1142,measured,audit ba66a397

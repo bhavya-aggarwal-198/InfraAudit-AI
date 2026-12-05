@@ -212,6 +212,48 @@ def list_project_documents(session: Session, project_id: str) -> list[DocumentOR
     return list(session.execute(stmt).scalars().all())
 
 
+def delete_document(session: Session, document_id: str) -> None:
+    doc = session.get(DocumentORM, document_id)
+    if doc is None:
+        raise NotFoundError(f"Document '{document_id}' not found.")
+
+    active_audit = session.execute(
+        select(AuditORM).where(
+            AuditORM.project_id == doc.project_id,
+            AuditORM.status.in_(
+                [AuditStatus.QUEUED.value, AuditStatus.RUNNING.value, AuditStatus.PROCESSING.value]
+            ),
+        ).limit(1)
+    ).scalar_one_or_none()
+    if active_audit is not None:
+        raise AuditConflictError(
+            f"Cannot delete document while audit '{active_audit.id}' is active."
+        )
+
+    storage_path = Path(doc.storage_path)
+    sha256 = doc.sha256_hash
+    settings = get_settings()
+
+    session.delete(doc)
+    session.commit()
+
+    try:
+        if storage_path.is_file():
+            storage_path.unlink()
+    except OSError:
+        pass
+
+    for cache_dir in (settings.cache_dir / "pages", settings.cache_dir / "renders"):
+        if not cache_dir.exists():
+            continue
+        try:
+            for cache_file in cache_dir.glob(f"{sha256}*"):
+                if cache_file.is_file():
+                    cache_file.unlink()
+        except OSError:
+            pass
+
+
 def update_document_category(
     session: Session,
     document_id: str,
@@ -302,18 +344,7 @@ def run_project_audit(
             )
 
     docs = list_project_documents(session, project_id)
-    # Select latest revision per document_category when multiple revisions (e.g., R0, R1, R2) exist
-    by_cat: dict[str, list[DocumentORM]] = {}
-    for d in docs:
-        by_cat.setdefault(d.document_category, []).append(d)
-    active_docs: list[DocumentORM] = []
-    for cat_docs in by_cat.values():
-        revs = {d.revision for d in cat_docs}
-        if len(revs) > 1:
-            # list_project_documents orders by created_at desc, so cat_docs[0] is latest revision
-            active_docs.append(cat_docs[0])
-        else:
-            active_docs.extend(cat_docs)
+    active_docs = _select_latest_revision_documents(docs)
 
     unsupported_active = [d for d in active_docs if d.support_level == "UNSUPPORTED"]
     processed_docs = [
@@ -404,15 +435,7 @@ def start_background_audit(
             )
 
     docs = list_project_documents(session, project_id)
-    by_cat: dict[str, list[DocumentORM]] = {}
-    for d in docs:
-        by_cat.setdefault(d.document_category, []).append(d)
-    active_docs: list[DocumentORM] = []
-    for cat_docs in by_cat.values():
-        if len({d.revision for d in cat_docs}) > 1:
-            active_docs.append(cat_docs[0])
-        else:
-            active_docs.extend(cat_docs)
+    active_docs = _select_latest_revision_documents(docs)
 
     processed_docs = [
         d for d in active_docs if d.processing_status == "PROCESSED" and d.support_level != "UNSUPPORTED"
@@ -456,15 +479,7 @@ def start_background_audit(
             bg_audit.status = AuditStatus.RUNNING.value
             bg_session.commit()
             bg_docs = list_project_documents(bg_session, project_id)
-            bg_by_cat: dict[str, list[DocumentORM]] = {}
-            for d in bg_docs:
-                bg_by_cat.setdefault(d.document_category, []).append(d)
-            bg_active: list[DocumentORM] = []
-            for cd in bg_by_cat.values():
-                if len({d.revision for d in cd}) > 1:
-                    bg_active.append(cd[0])
-                else:
-                    bg_active.extend(cd)
+            bg_active = _select_latest_revision_documents(bg_docs)
             bg_unsup = [d for d in bg_active if d.support_level == "UNSUPPORTED"]
             bg_proc = [d for d in bg_active if d.processing_status == "PROCESSED" and d.support_level != "UNSUPPORTED"]
             try:
@@ -855,21 +870,21 @@ def _execute_audit_body(
         if is_audit_cancelled(audit.id):
             audit.status = AuditStatus.CANCELLED.value
             emitter.emit("AUDIT_CANCELLED", current_status="CANCELLED")
-        elif total_compared == 0 and len(deduped_findings) == 0:
-            audit.status = AuditStatus.INCONCLUSIVE.value
-            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": 0})
-        elif trust_report.has_suspect_sources:
-            audit.status = AuditStatus.COMPLETED_WITH_LIMITATIONS.value
-            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": len(deduped_findings)})
-        elif len(deduped_findings) > 0:
-            audit.status = AuditStatus.COMPLETED_WITH_FINDINGS.value
-            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": len(deduped_findings)})
-        elif skipped:
-            audit.status = AuditStatus.COMPLETED_WITH_LIMITATIONS.value
-            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": len(deduped_findings)})
+        elif not processed_docs:
+            audit.status = AuditStatus.UNSUPPORTED.value
+            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": 0, "reason": "No supported processed documents"})
+        elif (
+            trust_report.has_suspect_sources
+            or total_compared == 0
+            or bool(skipped)
+            or bool(unsupported_active)
+            or pages_failed > 0
+        ):
+            audit.status = AuditStatus.PARTIAL.value
+            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": len(deduped_findings), "diagnostics": "extraction_uncertain_or_checks_skipped"})
         else:
-            audit.status = AuditStatus.COMPLETED.value
-            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": 0})
+            audit.status = AuditStatus.AUDITED.value
+            emitter.emit("AUDIT_COMPLETED", current_status=audit.status, metadata={"findings_count": len(deduped_findings)})
         audit.completed_at = _utcnow()
         session.commit()
         session.refresh(audit)
@@ -1014,3 +1029,29 @@ def update_finding_review(
     session.commit()
     session.refresh(row)
     return orm_to_finding_read(row)
+
+
+def _revision_key(revision: str) -> tuple[int, tuple[int, ...], str]:
+    import re
+
+    text = (revision or "R0").strip().upper()
+    match = re.search(r"(\d+(?:\.\d+)*)", text)
+    if not match:
+        return (0, (0,), text)
+    numbers = tuple(int(part) for part in match.group(1).split("."))
+    return (1, numbers, text)
+
+
+def _select_latest_revision_documents(docs: list[DocumentORM]) -> list[DocumentORM]:
+    by_category: dict[str, list[DocumentORM]] = {}
+    for doc in docs:
+        by_category.setdefault(doc.document_category, []).append(doc)
+
+    output: list[DocumentORM] = []
+    for category_docs in by_category.values():
+        revisions = {doc.revision for doc in category_docs}
+        if len(revisions) > 1:
+            output.append(max(category_docs, key=lambda doc: (_revision_key(doc.revision), doc.created_at)))
+        else:
+            output.extend(category_docs)
+    return output

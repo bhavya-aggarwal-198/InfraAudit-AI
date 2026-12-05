@@ -14,8 +14,15 @@ def run_anomaly_pipeline(
     z_threshold: float = 3.5,
 ) -> tuple[list[FindingCreate], int]:
     """Flag statistical outliers as investigation candidates (never confirmed violations)."""
+    prohibited_outlier_types = {
+        QuantityType.MEDIAN_WIDTH,
+        QuantityType.PAVED_SHOULDER_WIDTH,
+        QuantityType.EARTHEN_SHOULDER_WIDTH,
+    }
     groups: dict[tuple[str, QuantityType], list[EngineeringFactRead]] = {}
     for f in facts:
+        if f.quantity_type in prohibited_outlier_types:
+            continue
         if f.quantity_type == QuantityType.CHAINAGE_LOCATION:
             continue
         groups.setdefault((f.entity_type.value, f.quantity_type), []).append(f)

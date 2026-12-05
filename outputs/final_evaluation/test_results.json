@@ -1,0 +1,62 @@
+[
+  {
+    "suite": "backend_full",
+    "command": "make test-all",
+    "discovered": 68,
+    "executed": 68,
+    "passed": 68,
+    "failed": 0,
+    "skipped": 0,
+    "blocked": 0,
+    "duration_s": 83.69,
+    "log": "make test-all output in current run"
+  },
+  {
+    "suite": "proof_generalization",
+    "command": "make verify-fast proof/gates",
+    "discovered": 29,
+    "executed": 29,
+    "passed": 29,
+    "failed": 0,
+    "skipped": 0,
+    "blocked": 0,
+    "duration_s": 52.85,
+    "log": "make verify-fast output"
+  },
+  {
+    "suite": "frontend",
+    "command": "npm test -- --run --reporter=json",
+    "discovered": 8,
+    "executed": 8,
+    "passed": 8,
+    "failed": 0,
+    "skipped": 0,
+    "blocked": 0,
+    "duration_s": 5.17,
+    "log": "Vitest JSON output"
+  },
+  {
+    "suite": "ruff",
+    "command": "make verify-fast",
+    "discovered": 1,
+    "executed": 1,
+    "passed": 1,
+    "failed": 0,
+    "skipped": 0,
+    "blocked": 0,
+    "duration_s": null,
+    "log": "make verify-fast output"
+  },
+  {
+    "suite": "real_model_smoke",
+    "command": "python scripts/verify_models.py",
+    "discovered": 6,
+    "executed": 6,
+    "passed": 6,
+    "failed": 0,
+    "skipped": 0,
+    "blocked": 0,
+    "duration_s": null,
+    "log": "make verify-models / direct script output"
+  }
+]
