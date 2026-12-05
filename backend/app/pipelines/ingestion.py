@@ -15,6 +15,10 @@ from app.schemas.common import DocumentCategory
 from app.services.extraction.page_cache import PageExtractionCache
 from app.services.extraction.pdf_extractor import ExtractedPageData, extract_pdf_pages
 from app.services.extraction.tabular_extractor import extract_tabular_file
+from app.services.extraction.universal_extractor import (
+    classify_and_assess_document,
+    extract_image_file_with_ocr,
+)
 from app.services.normalization.fact_extractor import extract_facts_from_blocks
 
 
@@ -130,27 +134,13 @@ def ingest_document(
             )
             session.add(fact_orm)
 
-        tcs_ids = sorted({f.structure_code for f in facts if f.structure_code})
-        units_found = sorted({f.original_unit for f in facts if f.original_unit})
-        rotations = sorted({p.rotation for p in pages if p.rotation != 0})
-        scanned_empty = sum(1 for p in pages if p.page_type == "SCANNED" and len(p.raw_text.strip()) < 20)
-
-        if len(facts) == 0:
-            support_level = "UNSUPPORTED"
-        elif scanned_empty > 0:
-            support_level = "PARTIAL"
-        else:
-            support_level = "SUPPORTED"
-
-        understanding = {
-            "detected_category": document_category.value,
-            "pages_total": len(pages),
-            "rotations_fixed": rotations,
-            "tcs_or_entity_ids": tcs_ids,
-            "units_discovered": units_found,
-            "facts_extracted": len(facts),
-            "support_level": support_level,
-        }
+        understanding = classify_and_assess_document(
+            pages=pages,
+            facts=facts,
+            requested_category=document_category,
+            filename=safe_name,
+        )
+        support_level = understanding["support_level"]
 
         doc_orm.page_count = len(pages)
         doc_orm.processing_status = "PROCESSED"
@@ -185,16 +175,4 @@ def _extract_by_extension(
         )
     if ext in {".csv", ".xlsx"}:
         return extract_tabular_file(file_path=file_path, extension=ext)
-    return [
-        ExtractedPageData(
-            page_number=1,
-            printed_page_label=None,
-            page_type="SCANNED",
-            page_width=0.0,
-            page_height=0.0,
-            rotation=0,
-            raw_text="",
-            blocks=[],
-            extraction_method="image_stored_pending_ocr",
-        )
-    ]
+    return extract_image_file_with_ocr(file_path=file_path)

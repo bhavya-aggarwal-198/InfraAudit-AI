@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.agents.registry import get_agent_registry
 from app.core.config import Settings, get_settings
 from app.database.session import get_db_session
 from app.schemas.api import HealthResponse, ModelHealthResponse, ModelInfo
@@ -53,3 +54,17 @@ def models_health(settings: Settings = Depends(get_settings)) -> ModelHealthResp
         degraded_count=degraded,
         unavailable_count=unavail,
     )
+
+
+@router.get("/agents/registry")
+def list_agents_registry() -> list[dict[str, object]]:
+    """Return the versioned 33-agent hierarchical specification registry."""
+    return get_agent_registry()
+
+
+@router.get("/benchmarks/summary")
+def benchmark_summary() -> dict:
+    """Run the reproducible synthetic ablation benchmark suite (Configs A..K)."""
+    from app.evaluation.benchmark import run_benchmark_suite
+
+    return run_benchmark_suite()

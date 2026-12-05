@@ -1,4 +1,6 @@
 import type {
+  AgentSpecItem,
+  AuditMode,
   AuditRun,
   DocumentItem,
   EvidenceGraphData,
@@ -56,12 +58,15 @@ export const api = {
     request<{ page_number: number; raw_text: string; page_type: string; extraction_method: string }>(
       `/documents/${docId}/pages/${page}`
     ),
-  runAudit: (projectId: string, pipelines: string[]) =>
+  runAudit: (projectId: string, pipelines: string[], auditMode: AuditMode = "fast") =>
     request<AuditRun>(`/projects/${projectId}/audits`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pipelines, allow_concurrent: true }),
+      body: JSON.stringify({ pipelines, audit_mode: auditMode, allow_concurrent: true }),
     }),
+  listProjectAudits: (projectId: string) => request<AuditRun[]>(`/projects/${projectId}/audits`),
+  getAgentsRegistry: () => request<AgentSpecItem[]>("/agents/registry"),
+  runBenchmarks: () => request<Record<string, unknown>>("/benchmarks/summary"),
   listFindings: (auditId: string) => request<Finding[]>(`/audits/${auditId}/findings`),
   listProjectFindings: (projectId: string) => request<Finding[]>(`/projects/${projectId}/findings`),
   replayFinding: (findingId: string) =>

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  Cpu,
   FileText,
   FolderKanban,
   GitBranch,
@@ -13,8 +14,11 @@ import {
   Sparkles,
   Upload,
 } from "lucide-react";
+import { AgentOrchestrationView } from "./components/AgentOrchestrationView";
 import { api } from "./services/api";
 import type {
+  AgentSpecItem,
+  AuditMode,
   AuditRun,
   DocumentItem,
   EvidenceGraphData,
@@ -24,7 +28,7 @@ import type {
   ReplayCheckResponse,
 } from "./types/api";
 
-type Tab = "overview" | "documents" | "findings" | "chainage" | "graph" | "standards" | "system";
+type Tab = "overview" | "documents" | "findings" | "agents" | "chainage" | "graph" | "standards" | "system";
 
 const SEVERITY_BADGE: Record<string, string> = {
   Critical: "bg-red-100 text-red-800 border-red-300",
@@ -62,6 +66,9 @@ export default function App() {
   const [reviewNotes, setReviewNotes] = useState("");
   const [reviewer, setReviewer] = useState("appraisal.officer@nhai.org");
   const [replayResult, setReplayResult] = useState<ReplayCheckResponse | null>(null);
+  const [auditMode, setAuditMode] = useState<AuditMode>("fast");
+  const [agentSpecs, setAgentSpecs] = useState<AgentSpecItem[]>([]);
+  const [benchmarkData, setBenchmarkData] = useState<Record<string, unknown> | null>(null);
   const [pagePreview, setPagePreview] = useState<{ docId: string; doc: string; page: number; text: string } | null>(
     null
   );
@@ -72,16 +79,18 @@ export default function App() {
 
   async function loadInitial() {
     try {
-      const [projList, h, mh, stds] = await Promise.all([
+      const [projList, h, mh, stds, specs] = await Promise.all([
         api.listProjects(),
         api.health(),
         api.modelsHealth(),
         api.listStandards(),
+        api.getAgentsRegistry().catch(() => []),
       ]);
       setProjects(projList);
       setHealth(h);
       setModelHealth(mh);
       setStandards(stds);
+      setAgentSpecs(specs);
       if (projList.length > 0 && !selectedProjectId) {
         setSelectedProjectId(projList[0].id);
       }
@@ -97,14 +106,18 @@ export default function App() {
 
   async function refreshProjectData(pid: string) {
     try {
-      const [docs, g, projFindings] = await Promise.all([
+      const [docs, g, projFindings, projAudits] = await Promise.all([
         api.listDocuments(pid),
         api.getEvidenceGraph(pid),
         api.listProjectFindings(pid),
+        api.listProjectAudits(pid).catch(() => []),
       ]);
       setDocuments(docs);
       setGraphData(g);
       setFindings(projFindings);
+      if (projAudits.length > 0) {
+        setAudit(projAudits[0]);
+      }
       setSelectedFinding((prev) =>
         prev ? projFindings.find((f) => f.id === prev.id) ?? projFindings[0] ?? null : projFindings[0] ?? null
       );
@@ -176,14 +189,19 @@ export default function App() {
     setLoading(true);
     setError(null);
     try {
-      const run = await api.runAudit(selectedProjectId, [
-        "consistency",
-        "financial",
-        "geometry",
-        "completeness",
-        "vision",
-        "anomaly",
-      ]);
+      const run = await api.runAudit(
+        selectedProjectId,
+        [
+          "consistency",
+          "financial",
+          "geometry",
+          "completeness",
+          "compliance",
+          "vision",
+          "anomaly",
+        ],
+        auditMode
+      );
       setAudit(run);
       setReplayResult(null);
       const list = await api.listProjectFindings(selectedProjectId);
@@ -292,10 +310,11 @@ export default function App() {
             { id: "overview", label: "Project Overview", icon: FolderKanban },
             { id: "documents", label: "Document Workspace", icon: FileText },
             { id: "findings", label: "Audit & Findings", icon: AlertTriangle },
+            { id: "agents", label: "Agent Workflow", icon: Cpu },
             { id: "chainage", label: "Chainage Explorer", icon: MapPin },
             { id: "graph", label: "Evidence Graph", icon: GitBranch },
             { id: "standards", label: "Standards Library", icon: BookOpen },
-            { id: "system", label: "System Status", icon: Activity },
+            { id: "system", label: "System & Benchmarks", icon: Activity },
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -337,6 +356,16 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            <select
+              aria-label="Audit Mode"
+              value={auditMode}
+              onChange={(e) => setAuditMode(e.target.value as AuditMode)}
+              className="border border-slate-300 rounded px-2.5 py-1.5 text-sm bg-white"
+            >
+              <option value="fast">Fast Audit</option>
+              <option value="balanced">Balanced Audit (RAG + Reflection)</option>
+              <option value="deep">Deep Audit (Multi-Model + Chief 9B)</option>
+            </select>
             <button
               onClick={handleLoadDemo}
               disabled={loading}
@@ -615,13 +644,26 @@ export default function App() {
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <h3 className="font-semibold text-base">{selectedFinding.title}</h3>
-                        <div className="mt-1 flex items-center gap-2 text-xs font-mono text-slate-600">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-mono text-slate-600">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
+                            Status: {selectedFinding.verification_status ?? selectedFinding.machine_status}
+                          </span>
                           <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
                             Revision: {selectedFinding.revision_status}
                           </span>
                           <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
                             Officer: {selectedFinding.human_review_status}
                           </span>
+                          {selectedFinding.chief_decision && (
+                            <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800">
+                              Chief: {selectedFinding.chief_decision}
+                            </span>
+                          )}
+                          {selectedFinding.applicable_standard && (
+                            <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-900">
+                              Std: {selectedFinding.applicable_standard}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <button
@@ -752,6 +794,10 @@ export default function App() {
             </div>
           )}
 
+          {tab === "agents" && (
+            <AgentOrchestrationView audit={audit} agentSpecs={agentSpecs} />
+          )}
+
           {tab === "chainage" && (
             <div className="bg-white p-5 rounded border border-slate-200 space-y-4">
               <h2 className="font-semibold text-sm">Linear Highway Chainage Explorer (Findings & Segments)</h2>
@@ -867,6 +913,33 @@ export default function App() {
                   <span>API Status: {health?.status ?? "unknown"}</span>
                 </div>
                 <div className="text-xs text-slate-500">Database OK: {String(health?.database_ok ?? false)}</div>
+              </div>
+
+              <div className="bg-white p-5 rounded border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-semibold text-sm">Reproducible Ablation Benchmarks</h2>
+                  <button
+                    onClick={async () => {
+                      setLoading(true);
+                      try {
+                        const res = await api.runBenchmarks();
+                        setBenchmarkData(res);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : "Benchmark run failed.");
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+                  >
+                    Run Benchmark Suite
+                  </button>
+                </div>
+                {benchmarkData && (
+                  <pre className="bg-slate-50 p-3 rounded border border-slate-200 text-xs max-h-80 overflow-auto">
+                    {JSON.stringify(benchmarkData, null, 2)}
+                  </pre>
+                )}
               </div>
 
               <div className="bg-white p-5 rounded border border-slate-200 space-y-3">

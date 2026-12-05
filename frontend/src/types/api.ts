@@ -71,11 +71,76 @@ export interface Finding {
   verification_checks: VerificationCheck[];
   reflection_outcome?: string | null;
   machine_status: string;
+  verification_status?: string;
+  evidence_completeness?: string;
+  applicable_standard?: string | null;
+  chief_decision?: string | null;
+  agent_execution_refs?: string[];
   revision_status: "NEW" | "PERSISTENT" | "RESOLVED" | "CANNOT_REASSESS";
   proof?: Record<string, unknown>;
   human_review_status: "PENDING" | "APPROVED" | "REJECTED" | "CORRECTED" | "ESCALATED";
   human_review_notes?: string | null;
   reviewed_by?: string | null;
+}
+
+export type AuditMode = "fast" | "balanced" | "deep";
+
+export interface AgentTraceEvent {
+  agent_id: string;
+  agent_name: string;
+  tier: number;
+  model_name: string;
+  status: "pending" | "active" | "completed" | "failed" | "skipped";
+  decision?: string | null;
+  input_summary: string;
+  output_summary: string;
+  duration_ms: number;
+  memory_mb?: number | null;
+  cache_hit?: boolean;
+  error?: string | null;
+  timestamp: string;
+}
+
+export interface ReflectionStepRecord {
+  cycle: number;
+  finding_title: string;
+  hypothesis_summary: string;
+  independent_check: string;
+  critic_objections: string[];
+  corrective_action?: string | null;
+  revised_conclusion?: string | null;
+  evaluator_decision: string;
+  models_used: string[];
+}
+
+export interface AuditCoverageLedger {
+  pages_total: number;
+  pages_processed: number;
+  pages_failed: number;
+  applicable_checks: string[];
+  completed_checks: string[];
+  skipped_checks: string[];
+  unsupported_checks: string[];
+  unresolved_checks: string[];
+  entities_extracted: number;
+  entities_matched: number;
+  entities_unmatched: number;
+  coverage_status: string;
+  extraction_methods_used: string[];
+}
+
+export interface AgentSpecItem {
+  agent_id: string;
+  name: string;
+  tier: number;
+  role: string;
+  objective: string;
+  prompt_version: string;
+  assigned_model: string;
+  is_deterministic: boolean;
+  tools: string[];
+  execution_policy: string;
+  modes: string[];
 }
 
 export interface ReplayCheckResponse {
@@ -90,14 +155,25 @@ export interface AuditRun {
   id: string;
   project_id: string;
   status: string;
+  audit_mode?: AuditMode;
   pipelines_requested: string[];
   pipelines_executed: string[];
   pipelines_skipped: string[];
   documents_reviewed: number;
   facts_compared: number;
   findings_count: number;
+  unresolved_findings_count?: number;
+  rejected_findings_count?: number;
   config_version?: string;
   code_commit?: string | null;
+  coverage_ledger?: AuditCoverageLedger;
+  agent_traces?: AgentTraceEvent[];
+  reflection_history?: ReflectionStepRecord[];
+  retrieval_traces?: Array<Record<string, unknown>>;
+  unresolved_findings?: Array<Record<string, unknown>>;
+  rejected_findings?: Array<Record<string, unknown>>;
+  peak_ram_mb?: number;
+  model_calls?: number;
   created_at?: string;
 }
 

@@ -186,6 +186,7 @@ def extract_drawing_crop_blocks(
     page_number: int,
     printed_label: str | None,
     enable_vision_llm: bool = False,
+    enable_multi_vlm: bool = False,
     ollama_base_url: str = "http://127.0.0.1:11434",
 ) -> list[ExtractedBlock]:
     """Render drawing page and run selective OCR (and optional VLM) on embedded table/diagram images."""
@@ -244,9 +245,24 @@ def extract_drawing_crop_blocks(
                     "Extract any chainage intervals (From, To, Length in m) or TCS dimensions "
                     "visible in this engineering drawing crop. Return JSON: {\"rows\": list}"
                 ),
+                model="qwen2.5vl:3b",
             )
             if vlm_parsed:
                 combined_lines.append(f"VLM_EXTRACTED: {vlm_parsed}")
+
+            if enable_multi_vlm:
+                granite_parsed, _, _ = call_vision_model_json(
+                    base_url=ollama_base_url,
+                    image_bytes=crop_bytes,
+                    prompt=(
+                        "Independently verify any table rows or TCS dimensions in this crop. "
+                        "Return JSON: {\"rows\": list}"
+                    ),
+                    model="granite3.2-vision:2b",
+                    num_ctx=4096,
+                )
+                if granite_parsed:
+                    combined_lines.append(f"GRANITE_VLM_EXTRACTED: {granite_parsed}")
 
         if combined_lines:
             blocks.append(

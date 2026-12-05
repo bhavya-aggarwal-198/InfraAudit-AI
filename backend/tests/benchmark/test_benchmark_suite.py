@@ -16,3 +16,8 @@ def test_benchmark_suite_measures_baselines_a_b_c() -> None:
     assert adv_c["precision"] == 1.0
     assert adv_c["recall"] == 1.0
     assert base_b["false_positives"] > adv_c["false_positives"]
+
+    ablations = {r["config_id"]: r for r in report["ablation_configs_a_to_k"]}
+    assert set(ablations) == {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"}
+    assert ablations["G"]["precision"] == 1.0
+    assert ablations["G"]["recall"] == 1.0

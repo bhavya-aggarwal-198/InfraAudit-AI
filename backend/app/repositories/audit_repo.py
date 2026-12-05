@@ -9,6 +9,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.exceptions import AuditConflictError, NotFoundError
 from app.models.orm import (
     AuditORM,
@@ -18,7 +19,6 @@ from app.models.orm import (
     FindingORM,
     ProjectORM,
 )
-from app.pipelines.financial import run_financial_pipeline
 from app.schemas.api import (
     AuditRead,
     DocumentPageRead,
@@ -45,6 +45,7 @@ from app.schemas.engineering import (
     FindingCreate,
     VerificationCheck,
 )
+from app.services.llm.model_registry import get_model_registry
 from app.services.validation.canary import run_canary_self_test
 from app.services.validation.trust_gate import evaluate_trust_gate
 from app.workflows.audit_graph import build_audit_graph
@@ -117,8 +118,16 @@ def orm_to_finding_read(row: FindingORM) -> FindingRead:
         suggested_corrective_action=row.suggested_corrective_action,
         verification_checks=checks,
         extraction_uncertainty=row.extraction_uncertainty,
+        evidence_completeness=row.evidence_completeness,
         reflection_outcome=row.reflection_outcome,
         machine_status=row.machine_status,
+        verification_status=row.verification_status,
+        category=row.category,
+        component_identity=row.component_identity,
+        chainage_label=row.chainage_label,
+        revision_info=row.revision_info,
+        chief_decision=row.chief_decision,
+        agent_execution_refs=json.loads(row.agent_execution_refs_json or "[]"),
         revision_status=row.revision_status,
         proof=json.loads(row.proof_json or "{}"),
         human_review_status=HumanReviewStatus(row.human_review_status),
@@ -135,16 +144,27 @@ def orm_to_audit_read(row: AuditORM) -> AuditRead:
         id=row.id,
         project_id=row.project_id,
         status=AuditStatus(row.status),
+        audit_mode=getattr(row, "audit_mode", "fast"),
         pipelines_requested=json.loads(row.pipelines_requested),
         pipelines_executed=json.loads(row.pipelines_executed),
         pipelines_skipped=json.loads(row.pipelines_skipped),
         documents_reviewed=row.documents_reviewed,
         facts_compared=row.facts_compared,
         findings_count=row.findings_count,
+        unresolved_findings_count=getattr(row, "unresolved_findings_count", 0),
+        rejected_findings_count=getattr(row, "rejected_findings_count", 0),
         config_version=row.config_version,
         code_commit=row.code_commit,
         model_versions=json.loads(row.model_versions_json or "{}"),
         cache_keys=json.loads(row.cache_keys_json or "[]"),
+        coverage_ledger=json.loads(getattr(row, "coverage_ledger_json", "{}") or "{}"),
+        agent_traces=json.loads(getattr(row, "agent_traces_json", "[]") or "[]"),
+        reflection_history=json.loads(getattr(row, "reflection_history_json", "[]") or "[]"),
+        retrieval_traces=json.loads(getattr(row, "retrieval_traces_json", "[]") or "[]"),
+        unresolved_findings=json.loads(getattr(row, "unresolved_findings_json", "[]") or "[]"),
+        rejected_findings=json.loads(getattr(row, "rejected_findings_json", "[]") or "[]"),
+        peak_ram_mb=getattr(row, "peak_ram_mb", 0.0),
+        model_calls=getattr(row, "model_calls", 0),
         error_message=row.error_message,
         started_at=row.started_at,
         completed_at=row.completed_at,
@@ -235,10 +255,15 @@ def run_project_audit(
     project_id: str,
     pipelines: list[str],
     allow_concurrent: bool = False,
+    audit_mode: str = "fast",
+    use_llm: bool | None = None,
+    disable_cache: bool = False,
 ) -> AuditRead:
     from app.core.rules_config import get_rules_config
 
     get_project_or_404(session, project_id)
+    settings = get_settings()
+    mode = str(audit_mode).lower()
 
     if not allow_concurrent:
         active_stmt = select(AuditORM).where(
@@ -270,17 +295,40 @@ def run_project_audit(
         d for d in active_docs if d.processing_status == "PROCESSED" and d.support_level != "UNSUPPORTED"
     ]
     rules_cfg = get_rules_config()
+    mode_cfg = rules_cfg.get("audit_modes", {}).get(mode, {})
     commit_hash = _get_git_commit()
+
+    registry = get_model_registry()
+    reg_entries = registry.refresh_availability(settings)
+    ollama_ready = any(e["provider"] == "ollama" and e["availability"] == "AVAILABLE" for e in reg_entries)
+    effective_use_llm = (
+        bool(use_llm)
+        if use_llm is not None
+        else (bool(mode_cfg.get("use_llm_default", False)) and ollama_ready)
+    )
+
+    model_digests = {
+        e["name"]: {"availability": e["availability"], "digest": e.get("digest")}
+        for e in reg_entries
+    }
 
     audit = AuditORM(
         id=str(uuid4()),
         project_id=project_id,
         status=AuditStatus.RUNNING.value,
+        audit_mode=mode,
         pipelines_requested=json.dumps(pipelines),
         documents_reviewed=len(processed_docs),
-        config_version=rules_cfg.get("config_version", "2.0.0"),
+        config_version=rules_cfg.get("config_version", "4.0.0"),
         code_commit=commit_hash,
-        model_versions_json=json.dumps({"extraction": "pymupdf+rapidocr", "llm_enabled": False}),
+        model_versions_json=json.dumps(
+            {
+                "extraction": "pymupdf+docling+rapidocr",
+                "llm_enabled": effective_use_llm,
+                "audit_mode": mode,
+                "registry": model_digests,
+            }
+        ),
         cache_keys_json=json.dumps([d.sha256_hash[:12] for d in processed_docs]),
         started_at=_utcnow(),
     )
@@ -307,52 +355,77 @@ def run_project_audit(
         # 2. Trust Gate (document checksums before auditing)
         trust_report = evaluate_trust_gate(facts)
 
-        graph_pipelines = [p for p in pipelines if p != "financial"]
+        # Gather blocks and page coverage for full-graph execution
+        page_rows = list(
+            session.execute(
+                select(DocumentPageORM).where(
+                    DocumentPageORM.document_id.in_([d.id for d in processed_docs])
+                    if processed_docs
+                    else False
+                )
+            )
+            .scalars()
+            .all()
+        )
+        blocks_with_doc: list[tuple[str, str, ExtractedBlock]] = []
+        extraction_methods: set[str] = set()
+        pages_failed = 0
+        for p_row in page_rows:
+            doc_obj = doc_map.get(p_row.document_id)
+            fname = doc_obj.original_filename if doc_obj else "unknown"
+            if p_row.extraction_method:
+                extraction_methods.add(p_row.extraction_method)
+            if p_row.page_type == "SCANNED" and len((p_row.raw_text or "").strip()) < 20:
+                pages_failed += 1
+            for b_dict in json.loads(p_row.blocks_json or "[]"):
+                blocks_with_doc.append((p_row.document_id, fname, ExtractedBlock.model_validate(b_dict)))
+
+        doc_understandings = [
+            json.loads(d.understanding_report_json or "{}")
+            for d in active_docs
+        ]
+
         all_findings: list[FindingCreate] = []
         executed: list[str] = []
         skipped: list[str] = []
         total_compared = 0
 
-        if graph_pipelines:
-            graph = build_audit_graph()
-            result_state = graph.invoke(
-                {
-                    "project_id": project_id,
-                    "audit_id": audit.id,
-                    "pipelines_requested": graph_pipelines,
-                    "facts": facts,
-                    "suspect_document_ids": trust_report.suspect_document_ids,
-                    "suspect_tables": trust_report.suspect_tables,
-                    "use_llm": False,
-                    "max_reflection_cycles": 2,
-                },
-                config={"configurable": {"thread_id": audit.id}},
-            )
-            all_findings.extend(result_state.get("verified_findings", []))
-            executed.extend(result_state.get("pipelines_executed", []))
-            skipped.extend(result_state.get("pipelines_skipped", []))
-            total_compared += result_state.get("facts_compared", 0)
+        bge_small_dir = settings.PROJECT_ROOT / "models" / "bge-small"
+        bge_reranker_dir = settings.PROJECT_ROOT / "models" / "bge-reranker"
+        standards_dir = settings.data_dir / "standards"
 
-        if "financial" in pipelines:
-            page_rows = list(
-                session.execute(
-                    select(DocumentPageORM).where(
-                        DocumentPageORM.document_id.in_([d.id for d in processed_docs])
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            blocks_with_doc: list[tuple[str, str, ExtractedBlock]] = []
-            for p_row in page_rows:
-                doc_obj = doc_map.get(p_row.document_id)
-                fname = doc_obj.original_filename if doc_obj else "unknown"
-                for b_dict in json.loads(p_row.blocks_json or "[]"):
-                    blocks_with_doc.append((p_row.document_id, fname, ExtractedBlock.model_validate(b_dict)))
-            fin_findings, fin_checked = run_financial_pipeline(project_id, audit.id, blocks_with_doc)
-            all_findings.extend(fin_findings)
-            total_compared += fin_checked
-            executed.append("financial")
+        graph = build_audit_graph()
+        result_state = graph.invoke(
+            {
+                "project_id": project_id,
+                "audit_id": audit.id,
+                "audit_mode": mode,
+                "use_llm": effective_use_llm,
+                "disable_cache": disable_cache,
+                "ollama_base_url": settings.OLLAMA_BASE_URL,
+                "cache_dir": settings.cache_dir / "llm_responses",
+                "standards_dir": standards_dir,
+                "bge_small_dir": bge_small_dir if mode_cfg.get("use_semantic_rag", False) else None,
+                "bge_reranker_dir": bge_reranker_dir if mode_cfg.get("use_reranker", False) else None,
+                "document_hashes": {d.id: d.sha256_hash for d in active_docs},
+                "document_understandings": doc_understandings,
+                "pages_total": sum(d.page_count for d in active_docs),
+                "pages_processed": sum(d.page_count for d in processed_docs),
+                "pages_failed": pages_failed,
+                "extraction_methods_used": sorted(extraction_methods),
+                "pipelines_requested": pipelines,
+                "facts": facts,
+                "blocks_with_doc": blocks_with_doc,
+                "suspect_document_ids": trust_report.suspect_document_ids,
+                "suspect_tables": trust_report.suspect_tables,
+                "max_reflection_cycles": int(mode_cfg.get("max_reflection_cycles", 2)),
+            },
+            config={"configurable": {"thread_id": audit.id}},
+        )
+        all_findings.extend(result_state.get("verified_findings", []))
+        executed.extend(result_state.get("pipelines_executed", []))
+        skipped.extend(result_state.get("pipelines_skipped", []))
+        total_compared += result_state.get("facts_compared", 0)
 
         # Emit per-table Advisory notice for any EXTRACTION_SUSPECT source from Trust Gate
         for src in trust_report.sources:
@@ -524,8 +597,16 @@ def run_project_audit(
                 ),
                 proof_json=json.dumps(proof_payload, ensure_ascii=False),
                 extraction_uncertainty=f.extraction_uncertainty,
+                evidence_completeness=f.evidence_completeness,
                 reflection_outcome=f.reflection_outcome,
                 machine_status=f.machine_status,
+                verification_status=f.verification_status,
+                category=f.category,
+                component_identity=f.component_identity,
+                chainage_label=f.chainage_label,
+                revision_info=f.revision_info,
+                chief_decision=f.chief_decision,
+                agent_execution_refs_json=json.dumps(f.agent_execution_refs, ensure_ascii=False),
                 revision_status=revision_status,
                 human_review_status=human_review_status,
                 human_review_notes=human_review_notes,
@@ -535,7 +616,10 @@ def run_project_audit(
             session.merge(finding_orm)
 
         docs_with_facts = {fo.document_id for fo in fact_rows}
-        missing_doc_facts = any(d.id not in docs_with_facts for d in processed_docs)
+        missing_doc_facts = any(
+            d.id not in docs_with_facts and d.document_category != "BOQ"
+            for d in processed_docs
+        )
         cannot_reassess = (
             trust_report.has_suspect_sources
             or total_compared == 0
@@ -552,6 +636,18 @@ def run_project_audit(
         audit.pipelines_skipped = json.dumps(skipped)
         audit.facts_compared = total_compared
         audit.findings_count = len(deduped_findings)
+        unresolved_list = result_state.get("unresolved_findings", [])
+        rejected_list = result_state.get("rejected_findings", [])
+        audit.unresolved_findings_count = len(unresolved_list)
+        audit.rejected_findings_count = len(rejected_list)
+        audit.coverage_ledger_json = json.dumps(result_state.get("coverage_ledger", {}), ensure_ascii=False)
+        audit.agent_traces_json = json.dumps(result_state.get("agent_traces", []), ensure_ascii=False)
+        audit.reflection_history_json = json.dumps(result_state.get("reflection_history", []), ensure_ascii=False)
+        audit.retrieval_traces_json = json.dumps(result_state.get("retrieval_traces", []), ensure_ascii=False)
+        audit.unresolved_findings_json = json.dumps(unresolved_list, ensure_ascii=False)
+        audit.rejected_findings_json = json.dumps(rejected_list, ensure_ascii=False)
+        audit.peak_ram_mb = float(result_state.get("peak_ram_mb", 0.0))
+        audit.model_calls = int(result_state.get("model_calls", 0))
         if total_compared == 0 and len(deduped_findings) == 0:
             audit.status = AuditStatus.INCONCLUSIVE.value
         elif trust_report.has_suspect_sources:
@@ -579,6 +675,17 @@ def get_audit_or_404(session: Session, audit_id: str) -> AuditORM:
     if audit is None:
         raise NotFoundError(f"Audit '{audit_id}' not found.")
     return audit
+
+
+def list_project_audits(session: Session, project_id: str) -> list[AuditRead]:
+    get_project_or_404(session, project_id)
+    stmt = (
+        select(AuditORM)
+        .where(AuditORM.project_id == project_id)
+        .order_by(AuditORM.created_at.desc())
+    )
+    rows = list(session.execute(stmt).scalars().all())
+    return [orm_to_audit_read(r) for r in rows]
 
 
 def cancel_audit(session: Session, audit_id: str) -> AuditRead:

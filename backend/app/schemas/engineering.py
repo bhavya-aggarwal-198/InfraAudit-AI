@@ -66,6 +66,69 @@ class VerificationCheck(BaseModel):
     detail: str
 
 
+class AgentTraceEvent(BaseModel):
+    """Execution record for a single logical agent step."""
+
+    agent_id: str
+    agent_name: str
+    tier: int = Field(ge=1, le=4)
+    model_name: str = "deterministic"
+    status: str = "completed"  # pending | active | completed | failed | skipped
+    decision: str | None = None
+    input_summary: str = ""
+    output_summary: str = ""
+    duration_ms: float = 0.0
+    memory_mb: float | None = None
+    cache_hit: bool = False
+    error: str | None = None
+    timestamp: str = ""
+
+
+class ReflectionStepRecord(BaseModel):
+    """Structured record of one bounded reflection cycle (Stages A-G)."""
+
+    cycle: int
+    finding_title: str
+    hypothesis_summary: str
+    independent_check: str
+    critic_objections: list[str] = Field(default_factory=list)
+    corrective_action: str | None = None
+    revised_conclusion: str | None = None
+    evaluator_decision: str = "ACCEPT"
+    models_used: list[str] = Field(default_factory=list)
+
+
+class RetrievalDecisionRecord(BaseModel):
+    """Trace explaining why standards clauses were retrieved, used, or rejected."""
+
+    query: str
+    sub_queries: list[str] = Field(default_factory=list)
+    clauses_returned: list[str] = Field(default_factory=list)
+    reranker_used: bool = False
+    semantic_used: bool = False
+    corrective_retry: bool = False
+    decision: str = "AUTHENTICATED"
+    reason: str = ""
+
+
+class AuditCoverageLedger(BaseModel):
+    """Comprehensive page, check, and entity coverage ledger for an audit run."""
+
+    pages_total: int = 0
+    pages_processed: int = 0
+    pages_failed: int = 0
+    applicable_checks: list[str] = Field(default_factory=list)
+    completed_checks: list[str] = Field(default_factory=list)
+    skipped_checks: list[str] = Field(default_factory=list)
+    unsupported_checks: list[str] = Field(default_factory=list)
+    unresolved_checks: list[str] = Field(default_factory=list)
+    entities_extracted: int = 0
+    entities_matched: int = 0
+    entities_unmatched: int = 0
+    coverage_status: str = "NO_VERIFIED_DISCREPANCIES"  # NO_VERIFIED_DISCREPANCIES | ALL_CHECKS_PASSED | AUDIT_INCOMPLETE | INSUFFICIENT_EVIDENCE
+    extraction_methods_used: list[str] = Field(default_factory=list)
+
+
 class FindingCreate(BaseModel):
     """Machine-generated engineering review observation."""
 
@@ -73,6 +136,11 @@ class FindingCreate(BaseModel):
     audit_id: str
     pipeline_name: str
     engineering_entity_id: str
+    category: str = "engineering_consistency"
+    subcategory: str = "general"
+    component_identity: str | None = None
+    chainage_label: str | None = None
+    revision_info: str | None = None
     title: str
     description: str
     severity: str
@@ -87,5 +155,10 @@ class FindingCreate(BaseModel):
     suggested_corrective_action: str = ""
     verification_checks: list[VerificationCheck] = Field(default_factory=list)
     extraction_uncertainty: str = "LOW"
+    evidence_completeness: str = "COMPLETE"
     reflection_outcome: str | None = None
     machine_status: str = "VERIFIED_CANDIDATE"
+    verification_status: str = "CONFIRMED_DISCREPANCY"
+    chief_decision: str | None = None
+    agent_execution_refs: list[str] = Field(default_factory=list)
+    retrieval_trace: list[dict] = Field(default_factory=list)

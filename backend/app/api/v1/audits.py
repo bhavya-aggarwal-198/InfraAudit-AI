@@ -29,7 +29,18 @@ def start_audit(
         project_id=project_id,
         pipelines=req.pipelines,
         allow_concurrent=req.allow_concurrent,
+        audit_mode=req.audit_mode.value,
+        use_llm=req.use_llm,
+        disable_cache=req.disable_cache,
     )
+
+
+@router.get("/projects/{project_id}/audits", response_model=list[AuditRead])
+def list_project_audits(
+    project_id: str,
+    session: Session = Depends(get_db_session),
+) -> list[AuditRead]:
+    return audit_repo.list_project_audits(session, project_id)
 
 
 @router.get("/audits/{audit_id}", response_model=AuditRead)

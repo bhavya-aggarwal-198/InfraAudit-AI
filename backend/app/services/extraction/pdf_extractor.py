@@ -45,6 +45,8 @@ def extract_pdf_pages(
         raise IngestionError(f"Failed to open PDF '{pdf_path.name}': {exc}") from exc
 
     try:
+        if doc.is_encrypted and doc.needs_pass:
+            raise IngestionError(f"PDF '{pdf_path.name}' is password-protected or encrypted.")
         if doc.page_count == 0:
             raise IngestionError(f"PDF '{pdf_path.name}' has zero pages.")
         if doc.page_count > max_pages:
@@ -146,10 +148,55 @@ def extract_pdf_pages(
                             blocks.append(table_block)
                             raw_text += "\n" + table_block.text
 
+            scanned_ocr_applied = False
+            if not drawing and len(raw_text.strip()) < 20 and len(page.get_images()) > 0:
+                try:
+                    from app.services.extraction.drawing_analyzer import _get_rapidocr
+
+                    pix = page.get_pixmap(dpi=220, alpha=False)
+                    ocr_res = _get_rapidocr()(pix.tobytes("png"))
+                    txts = list(ocr_res.txts) if ocr_res is not None and ocr_res.txts is not None else []
+                    boxes = list(ocr_res.boxes) if ocr_res is not None and ocr_res.boxes is not None else []
+                    ocr_lines: list[str] = []
+                    for oidx, otxt in enumerate(txts):
+                        s = " ".join(str(otxt).split())
+                        if not s:
+                            continue
+                        ocr_lines.append(s)
+                        bbox = None
+                        if oidx < len(boxes):
+                            pts = boxes[oidx].tolist() if hasattr(boxes[oidx], "tolist") else boxes[oidx]
+                            xs = [float(p[0]) for p in pts]
+                            ys = [float(p[1]) for p in pts]
+                            bbox = BoundingBox(
+                                x0=round(min(xs), 2),
+                                y0=round(min(ys), 2),
+                                x1=round(max(xs), 2),
+                                y1=round(max(ys), 2),
+                                page_width=round(page_w, 2),
+                                page_height=round(page_h, 2),
+                                rotation=rotation,
+                            )
+                        blocks.append(
+                            ExtractedBlock(
+                                text=s,
+                                page_number=page_num,
+                                printed_page_label=label,
+                                bounding_box=bbox,
+                                block_type="ocr_line",
+                                extraction_method="rapidocr_scanned_page",
+                            )
+                        )
+                    if ocr_lines:
+                        raw_text = "\n".join(ocr_lines)
+                        scanned_ocr_applied = True
+                except (ImportError, OSError, RuntimeError, ValueError):
+                    pass
+
             page_type = (
                 "DRAWING"
                 if drawing
-                else ("NATIVE_TEXT" if len(raw_text.strip()) >= 20 else "SCANNED")
+                else ("SCANNED_OCR" if scanned_ocr_applied else ("NATIVE_TEXT" if len(raw_text.strip()) >= 20 else "SCANNED"))
             )
 
             page_data = ExtractedPageData(
@@ -161,7 +208,7 @@ def extract_pdf_pages(
                 rotation=rotation,
                 raw_text=raw_text,
                 blocks=blocks,
-                extraction_method="pymupdf",
+                extraction_method="rapidocr_scanned_page" if scanned_ocr_applied else "pymupdf",
             )
             pages.append(page_data)
 

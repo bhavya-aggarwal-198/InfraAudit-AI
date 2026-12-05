@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import (
+    AuditMode,
     AuditStatus,
     HumanReviewStatus,
     SourceReference,
@@ -64,6 +65,9 @@ class DocumentPageRead(BaseModel):
 
 class AuditCreate(BaseModel):
     pipelines: list[str] = Field(default_factory=lambda: ["consistency"])
+    audit_mode: AuditMode = AuditMode.FAST
+    use_llm: bool | None = None
+    disable_cache: bool = False
     allow_concurrent: bool = False
 
 
@@ -71,16 +75,27 @@ class AuditRead(BaseModel):
     id: str
     project_id: str
     status: AuditStatus
+    audit_mode: str = "fast"
     pipelines_requested: list[str]
     pipelines_executed: list[str]
     pipelines_skipped: list[str]
     documents_reviewed: int
     facts_compared: int
     findings_count: int
-    config_version: str = "2.0.0"
+    unresolved_findings_count: int = 0
+    rejected_findings_count: int = 0
+    config_version: str = "4.0.0"
     code_commit: str | None = None
     model_versions: dict = Field(default_factory=dict)
     cache_keys: list[str] = Field(default_factory=list)
+    coverage_ledger: dict = Field(default_factory=dict)
+    agent_traces: list[dict] = Field(default_factory=list)
+    reflection_history: list[dict] = Field(default_factory=list)
+    retrieval_traces: list[dict] = Field(default_factory=list)
+    unresolved_findings: list[dict] = Field(default_factory=list)
+    rejected_findings: list[dict] = Field(default_factory=list)
+    peak_ram_mb: float = 0.0
+    model_calls: int = 0
     error_message: str | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
@@ -107,8 +122,16 @@ class FindingRead(BaseModel):
     suggested_corrective_action: str
     verification_checks: list[VerificationCheck]
     extraction_uncertainty: str
+    evidence_completeness: str = "COMPLETE"
     reflection_outcome: str | None = None
     machine_status: str
+    verification_status: str = "CONFIRMED_DISCREPANCY"
+    category: str = "engineering_consistency"
+    component_identity: str | None = None
+    chainage_label: str | None = None
+    revision_info: str | None = None
+    chief_decision: str | None = None
+    agent_execution_refs: list[str] = Field(default_factory=list)
     revision_status: str = "NEW"
     proof: dict = Field(default_factory=dict)
     human_review_status: HumanReviewStatus
@@ -151,6 +174,8 @@ class ModelInfo(BaseModel):
     failure_reason: str | None = None
     fallback: str | None = None
     size_bytes: int | None = None
+    digest: str | None = None
+    recommended_num_ctx: int = 4096
     available: bool = True
 
 

@@ -1,4 +1,4 @@
-"""Central model registry with dynamic Ollama discovery, vision inference, and latency/failure tracking."""
+"""Central model registry with dynamic Ollama discovery, digest tracking, and fallbacks."""
 
 import base64
 import json
@@ -17,61 +17,99 @@ class RegisteredModel:
     name: str
     provider: str
     role: str
-    modality: str  # text | vision | embedding | reranker | ocr | parser
+    modality: str  # text | vision | embedding | reranker | ocr | parser | layout
     availability: str = "UNKNOWN"  # AVAILABLE | DEGRADED | UNAVAILABLE | UNKNOWN
     last_successful_inference: str | None = None
     latency_seconds: float | None = None
     failure_reason: str | None = None
     fallback: str | None = None
     size_bytes: int | None = None
+    digest: str | None = None
+    recommended_num_ctx: int = 4096
+    min_free_ram_mb: int = 1500
+    family: str = ""
 
 
 class ModelRegistry:
-    """Tracks availability, latency, and fallbacks for all local AI/document models."""
+    """Tracks availability, digests, latency, memory needs, and fallbacks for all models."""
 
     def __init__(self) -> None:
         self._models: dict[str, RegisteredModel] = {
-            "qwen2.5:3b": RegisteredModel(
-                name="qwen2.5:3b",
-                provider="ollama",
-                role="Routine structured extraction",
-                modality="text",
-                fallback="deterministic_parser",
-            ),
-            "qwen2.5:7b": RegisteredModel(
-                name="qwen2.5:7b",
-                provider="ollama",
-                role="Complex reasoning and reflection",
-                modality="text",
-                fallback="deterministic_reflection",
-            ),
             "qwen2.5vl:3b": RegisteredModel(
                 name="qwen2.5vl:3b",
                 provider="ollama",
-                role="Engineering drawing crop interpretation",
+                role="Primary multimodal evidence & drawing crop extraction",
                 modality="vision",
                 fallback="rapidocr_and_native_cad_text",
+                recommended_num_ctx=2048,
+                min_free_ram_mb=2800,
+                family="qwen-vl",
+            ),
+            "granite3.2-vision:2b": RegisteredModel(
+                name="granite3.2-vision:2b",
+                provider="ollama",
+                role="Complex table, document, and disputed evidence visual verification",
+                modality="vision",
+                fallback="qwen2.5vl_and_rapidocr",
+                recommended_num_ctx=4096,
+                min_free_ram_mb=2400,
+                family="granite-vision",
             ),
             "gemma3:4b": RegisteredModel(
                 name="gemma3:4b",
                 provider="ollama",
-                role="Independent false-positive critic",
+                role="Independent visual and semantic false-positive critic",
                 modality="text",
                 fallback="deterministic_critic",
+                recommended_num_ctx=4096,
+                min_free_ram_mb=3200,
+                family="gemma",
+            ),
+            "qwen2.5:3b": RegisteredModel(
+                name="qwen2.5:3b",
+                provider="ollama",
+                role="Reflection, criticism, hallucination check, and lightweight evaluation",
+                modality="text",
+                fallback="deterministic_parser",
+                recommended_num_ctx=4096,
+                min_free_ram_mb=2000,
+                family="qwen2.5",
+            ),
+            "qwen2.5:7b": RegisteredModel(
+                name="qwen2.5:7b",
+                provider="ollama",
+                role="Audit planning, evidence consolidation, and specialist synthesis",
+                modality="text",
+                fallback="deterministic_reflection",
+                recommended_num_ctx=4096,
+                min_free_ram_mb=4200,
+                family="qwen2.5",
+            ),
+            "qwen3.5:9b": RegisteredModel(
+                name="qwen3.5:9b",
+                provider="ollama",
+                role="Heavyweight Chief Audit Agent final reasoning & adjudication",
+                modality="text",
+                fallback="qwen2.5:7b_and_deterministic_gate",
+                recommended_num_ctx=4096,
+                min_free_ram_mb=5500,
+                family="qwen3.5",
             ),
             "bge-small": RegisteredModel(
                 name="bge-small",
                 provider="local_sentence_transformers",
-                role="Semantic embeddings for Hybrid RAG",
+                role="Dense semantic embeddings for Hybrid Agentic RAG",
                 modality="embedding",
                 fallback="bm25_exact_keyword",
+                family="bge",
             ),
             "bge-reranker": RegisteredModel(
                 name="bge-reranker",
                 provider="local_cross_encoder",
-                role="Evidence passage reranking",
+                role="Cross-encoder passage reranking for Hybrid RAG",
                 modality="reranker",
                 fallback="rrf_bm25_ranking",
+                family="bge",
             ),
             "rapidocr": RegisteredModel(
                 name="rapidocr",
@@ -79,6 +117,15 @@ class ModelRegistry:
                 role="Selective OCR for rasterized tables & scanned pages",
                 modality="ocr",
                 fallback="native_pymupdf_text",
+                family="ppocr",
+            ),
+            "docling": RegisteredModel(
+                name="docling",
+                provider="local_library",
+                role="Layout-aware document structure, headings, and table conversion",
+                modality="layout",
+                fallback="pymupdf_text_blocks",
+                family="docling",
             ),
             "pymupdf": RegisteredModel(
                 name="pymupdf",
@@ -86,11 +133,19 @@ class ModelRegistry:
                 role="Native PDF text, bounding boxes, and high-DPI rendering",
                 modality="parser",
                 availability="AVAILABLE",
+                family="pymupdf",
             ),
         }
 
+    def get(self, name: str) -> RegisteredModel | None:
+        return self._models.get(name)
+
+    def get_digest(self, name: str) -> str:
+        m = self._models.get(name)
+        return (m.digest or "unknown") if m else "unknown"
+
     def refresh_availability(self, settings: Settings) -> list[dict[str, Any]]:
-        """Discover Ollama models dynamically and verify local model directories."""
+        """Discover Ollama models dynamically (including digests) and verify local components."""
         url = f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/tags"
         ollama_map: dict[str, dict[str, Any]] = {}
         ollama_error: str | None = None
@@ -109,7 +164,9 @@ class ModelRegistry:
                     m.availability = "UNAVAILABLE"
                     m.failure_reason = ollama_error
                 elif m.name in ollama_map:
-                    m.size_bytes = ollama_map[m.name].get("size")
+                    meta = ollama_map[m.name]
+                    m.size_bytes = meta.get("size")
+                    m.digest = meta.get("digest")
                     if m.availability not in {"DEGRADED"}:
                         m.availability = "AVAILABLE"
                         m.failure_reason = None
@@ -134,6 +191,14 @@ class ModelRegistry:
                 except ImportError as exc:
                     m.availability = "UNAVAILABLE"
                     m.failure_reason = str(exc)
+            elif m.name == "docling":
+                try:
+                    import docling  # noqa: F401
+
+                    m.availability = "AVAILABLE"
+                except ImportError as exc:
+                    m.availability = "UNAVAILABLE"
+                    m.failure_reason = str(exc)
 
         return [
             {
@@ -147,6 +212,8 @@ class ModelRegistry:
                 "failure_reason": m.failure_reason,
                 "fallback": m.fallback,
                 "size_bytes": m.size_bytes,
+                "digest": m.digest,
+                "recommended_num_ctx": m.recommended_num_ctx,
             }
             for m in self._models.values()
         ]
@@ -179,17 +246,21 @@ def call_vision_model_json(
     image_bytes: bytes,
     prompt: str,
     model: str = "qwen2.5vl:3b",
-    timeout: float = 90.0,
+    timeout: float = 120.0,
+    num_ctx: int | None = None,
 ) -> tuple[dict[str, Any] | None, float, str | None]:
-    """Send a real PNG crop to the vision model; never substitutes a text-only model."""
+    """Send a real PNG crop to a vision model with model-appropriate context window."""
     registry = get_model_registry()
+    reg_entry = registry.get(model)
+    effective_ctx = num_ctx or (reg_entry.recommended_num_ctx if reg_entry else 4096)
     b64 = base64.b64encode(image_bytes).decode("ascii")
     url = f"{base_url.rstrip('/')}/api/chat"
     payload = {
         "model": model,
         "stream": False,
         "format": "json",
-        "options": {"num_ctx": 2048, "temperature": 0.0},
+        "keep_alive": 0,
+        "options": {"num_ctx": effective_ctx, "num_predict": 384, "temperature": 0.0},
         "messages": [
             {
                 "role": "system",
